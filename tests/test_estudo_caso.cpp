@@ -1,8 +1,8 @@
 #include "test_framework.h"
 #include "estudo_caso.h"
 #include "verificador.h"
-#include "vibracao.h"
 #include "geometria.h"
+#include <algorithm>
 
 // ============================================================================
 // Calibração ponta a ponta contra a planilha de referência (caso V1).
@@ -49,17 +49,22 @@ TEST_CASE("Estudo de caso V1 - ELS (flechas, tensão) vs planilha (Memorial)")
     ASSERT_PERCENT(f.Wef_inf_cd_cm3, 1446.384, 0.01);
     ASSERT_PERCENT(f.Wef_inf_ld_cm3, 1343.830, 0.01);
 
-    // Parcelas de flecha (E258-E278, em mm)
+    // Parcelas de flecha (E258-E278, em mm). O estudo de caso não considera a retração (não exigida
+    // pela NBR 8800); a planilha soma delta_sh = 4,56420 mm (E266) a delta2, então os totais esperados
+    // são os da planilha menos essa parcela (E270: 27,5452; E274: 12,5452; E278: 12,4413).
+    // A comparação com a retração ligada está no teste "Comparação com Carvalho (2024)".
+    const double delta_sh_planilha = 4.56420;
     ASSERT_PERCENT(f.flecha_g1_mm, 15.8756, 0.01);
     ASSERT_PERCENT(f.flecha_perm_curta_mm, 18.8661, 0.01);
     ASSERT_PERCENT(f.flecha_fluencia_mm, 0.873862, 0.01);
-    ASSERT_PERCENT(f.flecha_retracao_mm, 4.56420, 0.01);
+    ASSERT_NEAR(f.flecha_retracao_mm, 0.0, 1e-12);
+    ASSERT_NEAR(f.flecha_longa_duracao_mm, f.flecha_fluencia_mm, 1e-12); // delta2 = delta_fl
     ASSERT_PERCENT(f.flecha_var_max_mm, 3.24104, 0.01);
     ASSERT_PERCENT(f.flecha_var_dano_mm, 7.00322, 0.01);
-    ASSERT_PERCENT(f.flecha_total_bruta_mm, 27.5452, 0.01);
+    ASSERT_PERCENT(f.flecha_total_bruta_mm, 27.5452 - delta_sh_planilha, 0.01);
     ASSERT_NEAR(f.contraflecha_mm, 15.0, 1e-9);
-    ASSERT_PERCENT(f.flecha_total_mm, 12.5452, 0.01);
-    ASSERT_PERCENT(f.flecha_dano_mm, 12.4413, 0.01);
+    ASSERT_PERCENT(f.flecha_total_mm, 12.5452 - delta_sh_planilha, 0.01);
+    ASSERT_PERCENT(f.flecha_dano_mm, 12.4413 - delta_sh_planilha, 0.01);
     ASSERT_PERCENT(f.limite_total_mm, 25.7143, 0.01);
     ASSERT_NEAR(f.contraflecha_sugerida_mm, 15.0, 1e-9);
     ASSERT_TRUE(f.aprovado_flecha);
@@ -69,69 +74,21 @@ TEST_CASE("Estudo de caso V1 - ELS (flechas, tensão) vs planilha (Memorial)")
     ASSERT_PERCENT(f.tensao_mesa_inferior_MPa, 181.0695, 0.01);
 }
 
-TEST_CASE("Estudo de caso V1 - Vibração Anexo I vs planilha (Memorial E286-E312)")
+// Comparação direta com o exemplo de Carvalho (2024), que inclui a retração (eps_sh = 0,0002).
+// A retração não faz parte da verificação do TCC; fica no código só para esta comparação.
+TEST_CASE("Estudo de caso V1 - Comparação com Carvalho (2024), retração ligada")
 {
-    auto rel = verificar_viga_mista(estudo_caso_v1::configuracao());
-    const auto& v = rel.vibracao;
+    auto cfg = estudo_caso_v1::configuracao();
+    cfg.acoes.considerar_retracao = true;
+    cfg.acoes.eps_sh = 0.0002;
+    const auto f = verificar_viga_mista(cfg).flechas;
 
-    ASSERT_TRUE(v.calculado);
-    ASSERT_PERCENT(v.alpha_din, 5.263158, 0.01);
-    ASSERT_PERCENT(v.Ib_mm4 / 1e4, 81743.27, 0.01);
-    ASSERT_PERCENT(v.w_vib_kN_m, 13.19250, 0.01);
-    ASSERT_PERCENT(v.m_kg_m2, 480.2860, 0.01);
-    ASSERT_PERCENT(v.delta_mm, 7.180043, 0.01);
-    ASSERT_PERCENT(v.f0_Hz, 6.717520, 0.01);
-    ASSERT_PERCENT(v.Bb_m, 8.295555, 0.01);
-    ASSERT_PERCENT(v.M_kg, 17929.07, 0.01);
-    ASSERT_NEAR(v.beta, 0.030, 1e-12);
-    ASSERT_PERCENT(v.ap_m_s2, 0.0365284, 0.01);
-    ASSERT_NEAR(v.W, 1.0, 1e-12);
-    ASSERT_NEAR(v.zeta, 0.10, 1e-12);
-    ASSERT_PERCENT(v.aw_rms_m_s2, 0.0492989, 0.01);
-    ASSERT_PERCENT(v.R, 9.859778, 0.01);
-    ASSERT_PERCENT(v.utilizacao, 0.730569, 0.01);
-    ASSERT_TRUE(v.aprovado);
-}
-
-// ============================================================================
-// Segundo gabarito de vibração: exemplo "Dimensionamento de uma viga mista de piso"
-// (referencias/dimensionamento_de_viga_mista_de_piso.md, seção 7): W360x51, L = 7 m,
-// laje maciça 120 mm, garagem, b = 1,75 m, np·Lp = 3 x 7 m.
-// ============================================================================
-TEST_CASE("Vibração Anexo I - Exemplo laje maciça (garagem) vs memorial de referência")
-{
-    PerfilI perfil = perfil_w360x51();
-    Aco aco = aco_a572_gr50();
-    Laje laje;
-    laje.tipo = LAJE_MACICA;
-    laje.tc_mm = 120.0;
-    laje.hF_mm = 0.0;
-    laje.bef_mm = 1750.0;
-
-    ParametrosVibracao p;
-    p.Ec_din_MPa = 38000.0;
-    p.forro_instalacoes_suspensos = true;
-    p.largura_piso_m = 21.0;
-    p.viga_interna = true;
-    const auto& tab = nbr8800::obter_tabela_ocupacoes_vibracao();
-    nbr8800::aplicar_ocupacao_vibracao(p, tab[5]); // Garagens
-
-    auto v = nbr8800::calcularVibracaoPisoAnexoI(perfil, aco, laje, 7000.0, 1750.0, 5.749, 7.000, 5.25, p);
-
-    ASSERT_NEAR(v.w_vib_kN_m, 12.749, 1e-9);           // psi_vib = 0 em garagens
-    ASSERT_PERCENT(v.Ib_mm4 / 1e4, 49936.12, 0.05);
-    ASSERT_PERCENT(v.Is_mm4_por_mm, 27360.0, 0.01);
-    ASSERT_PERCENT(v.delta_viga_mm, 3.991, 0.05);
-    ASSERT_PERCENT(v.delta_mm, 4.023, 0.05);
-    ASSERT_PERCENT(v.f0_Hz, 8.97, 0.1);
-    ASSERT_PERCENT(v.Bb_m, 7.790, 0.05);
-    ASSERT_PERCENT(v.M_kg, 20248.8, 0.05);
-    ASSERT_NEAR(v.beta, 0.025, 1e-12);
-    ASSERT_PERCENT(v.ap_m_s2, 0.0176, 0.5);
-    ASSERT_PERCENT(v.W, 0.89, 0.5);
-    ASSERT_PERCENT(v.aw_rms_m_s2, 0.0467, 0.5);
-    ASSERT_PERCENT(v.R, 9.34, 0.5);
-    ASSERT_TRUE(v.aprovado);
+    ASSERT_PERCENT(f.flecha_retracao_mm, 4.56420, 0.01);                       // E266
+    ASSERT_PERCENT(f.flecha_longa_duracao_mm, 0.873862 + 4.56420, 0.01);       // delta2
+    ASSERT_PERCENT(f.flecha_total_bruta_mm, 27.5452, 0.01);                    // E270
+    ASSERT_PERCENT(f.flecha_total_mm, 12.5452, 0.01);                          // E274
+    ASSERT_PERCENT(f.flecha_dano_mm, 12.4413, 0.01);                           // E278
+    ASSERT_PERCENT(f.tensao_mesa_inferior_MPa, 181.0695, 0.01);                // E280 (não depende de delta_sh)
 }
 
 TEST_CASE("Seção homogeneizada ELS - LNE no perfil x LNE na laje")
@@ -156,24 +113,14 @@ TEST_CASE("Seção homogeneizada ELS - LNE no perfil x LNE na laje")
     ASSERT_TRUE(s2.Itr_mm4 < s2_nao_fiss.Itr_mm4);
 }
 
-TEST_CASE("ELS - Limite de 15 mm com alvenaria e critério de vibração da NBR 8800:2008")
+TEST_CASE("ELS - Limite de 15 mm com alvenaria solidarizada")
 {
     auto cfg = estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2008);
     cfg.acoes.alvenaria_solidarizada = true;
     auto rel = verificar_viga_mista(cfg);
 
     ASSERT_NEAR(rel.flechas.limite_dano_mm, 15.0, 1e-9);
-    ASSERT_TRUE(rel.flechas.flecha_vibracao_2008_mm > rel.flechas.flecha_perm_curta_mm);
-
-    bool achou_vibracao = false;
-    for (const auto& item : rel.itens) {
-        if (item.item == "ELS Vibração do Piso") {
-            achou_vibracao = true;
-            ASSERT_NEAR(item.resistente, 20.0, 1e-9);
-            ASSERT_NEAR(item.solicitante, rel.flechas.flecha_vibracao_2008_mm, 1e-9);
-        }
-    }
-    ASSERT_TRUE(achou_vibracao);
+    ASSERT_PERCENT(rel.flechas.taxa_flecha_dano, rel.flechas.flecha_dano_mm / 15.0, 1e-9);
 }
 
 TEST_CASE("Conectores - Rp depende só de emh; limites de espaçamento iguais em 2008 e 2024")
@@ -211,4 +158,124 @@ TEST_CASE("Conectores - Rp depende só de emh; limites de espaçamento iguais em
     dois.nt = 2;
     r = nbr8800::v2024::calcularConectoresCisalhamento(cfg.perfil, cfg.aco, paralela, cfg.concreto, dois, 9000.0);
     ASSERT_NEAR(r.Rg, 0.85, 1e-12);
+}
+
+// NBR 8800:2024, L.6.3.2 a): steel deck ligado ao perfil biapoiado não escorado o contém
+// lateralmente na concretagem; a FLT é dispensada mesmo com Lb informado. A 2008 não prevê isso.
+TEST_CASE("Fase 1 - FLT dispensada pela fôrma de aço (L.6.3.2 a, só 2024)")
+{
+    VigaMistaConfig cfg = estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2024);
+    cfg.geometria.Lb_mm = 9000.0;   // usuário informa a viga inteira destravada
+    auto r24 = verificar_viga_mista(cfg);
+    ASSERT_TRUE(r24.fase1.flt_dispensada);
+    ASSERT_NEAR(r24.fase1.Lb_efetivo_mm, 0.0, 1e-12);
+    ASSERT_NEAR(r24.fase1.flexao_aco.MRd_FLT_kNm, r24.fase1.flexao_aco.Mpl_kNm / 1.10, 1e-9);
+    // Mesmo resultado do caso calibrado (Lb = 0)
+    auto r24_lb0 = verificar_viga_mista(estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2024));
+    ASSERT_NEAR(r24.fase1.flexao_aco.MRd_kNm, r24_lb0.fase1.flexao_aco.MRd_kNm, 1e-12);
+
+    // 2008: Lb informado é respeitado (W460x52 com Lb = 9 m -> FLT governa)
+    VigaMistaConfig c08 = estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2008);
+    c08.geometria.Lb_mm = 9000.0;
+    auto r08 = verificar_viga_mista(c08);
+    ASSERT_TRUE(!r08.fase1.flt_dispensada);
+    ASSERT_NEAR(r08.fase1.Lb_efetivo_mm, 9000.0, 1e-12);
+    ASSERT_TRUE(r08.fase1.flexao_aco.MRd_FLT_kNm < 0.5 * r08.fase1.flexao_aco.Mpl_kNm / 1.10);
+
+    // Construção escorada ou laje maciça: sem dispensa
+    VigaMistaConfig esc = cfg;
+    esc.geometria.escorada = true;
+    ASSERT_TRUE(!faseConstrucaoContidaPelaForma(esc));
+    VigaMistaConfig mac = cfg;
+    mac.laje.tipo = LAJE_MACICA;
+    ASSERT_TRUE(!faseConstrucaoContidaPelaForma(mac));
+}
+
+// 2024: eta_i depende de cr = MSd/MRd(eta). A sugestão de conectores mínimos deve ser autoconsistente:
+// com n_min o grau mínimo (recalculado com o MRd de n_min) é atendido, e com n_min - 1 não é.
+// Antes da correção, com cargas de Fase 2 x1,7 a sugestão (9) não atendia (eta = 0,304 < 0,346).
+TEST_CASE("Conectores 2024 - sugestão de mínimo autoconsistente com cr(MRd(eta))")
+{
+    for (double fator : {1.0, 1.4, 1.7, 2.0}) {
+        VigaMistaConfig cfg = estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2024);
+        cfg.acoes.g2_kN_m *= fator;
+        cfg.acoes.q2_kN_m *= fator;
+        auto rel = verificar_viga_mista(cfg);
+        const auto& c = rel.conectores;
+        Laje laje = cfg.laje;
+        laje.bef_mm = rel.fase2.bef_mm;
+
+        auto atende = [&](int n) {
+            double eta = std::min(1.0, n * c.QRd_kN / c.Fhd_kN);
+            double MRd = nbr8800::v2024::calcularMomentoPositivoVM(
+                cfg.perfil, cfg.aco, cfg.concreto, laje, 1.10, 1.40, eta * c.Fhd_kN).MRd_VM_kNm;
+            double eta_i = nbr8800::v2024::calcularGrauInteracaoMinimo(
+                cfg.perfil, cfg.aco, cfg.geometria.L_vao_mm, cfg.geometria.escorada, rel.fase2.MSd2_kNm, MRd);
+            return eta >= eta_i - 1e-5;
+        };
+        ASSERT_TRUE(atende(c.n_semi_vao_minimo));
+        ASSERT_TRUE(c.n_semi_vao_minimo == 1 || !atende(c.n_semi_vao_minimo - 1));
+        ASSERT_TRUE(c.n_total_minimo == 2 * c.n_semi_vao_minimo);
+    }
+    // Caso calibrado (fator 1,0): mantém 9 pinos por meio vão, como na planilha
+    auto r1 = verificar_viga_mista(estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2024));
+    ASSERT_TRUE(r1.conectores.n_semi_vao_minimo == 9);
+}
+
+// ============================================================================
+// Viga V2 (laje maciça). Sem solução publicada: os valores conferidos à mão estão
+// marcados como tal; os demais são de regressão e devem ser confrontados com o
+// cálculo manual do Apêndice B do TCC.
+// ============================================================================
+TEST_CASE("Estudo de caso V2 - conexão igual ao mínimo da NBR 8800:2008") {
+    auto r08 = verificar_viga_mista(estudo_caso_v2::configuracao(NormaEdicao::NBR8800_2008));
+    auto r24 = verificar_viga_mista(estudo_caso_v2::configuracao(NormaEdicao::NBR8800_2024));
+
+    // Conferidos à mão: Acs = 283,53 mm²; QRd,aço = Rg·Rp·Acs·fu/1,25 governa nas duas edições
+    ASSERT_NEAR(r08.conectores.Rp, 1.00, 1e-12);
+    ASSERT_NEAR(r24.conectores.Rp, 0.75, 1e-12);
+    ASSERT_PERCENT(r08.conectores.QRd_kN, 283.5287 * 415.0 / 1250.0, 0.01);
+    ASSERT_PERCENT(r24.conectores.QRd_kN, 0.75 * 283.5287 * 415.0 / 1250.0, 0.01);
+    ASSERT_PERCENT(r08.conectores.Fhd_kN, 2088.818, 0.01);       // Aa·fy/1,10 governa (laje de 120 mm)
+    ASSERT_PERCENT(r08.conectores.grau_interacao_minimo, 1.0 - 200000.0 / (578.0 * 345.0) * (0.75 - 0.27), 0.01);
+
+    // A disposição adotada (12 por semivão, s = 375 mm) é exatamente o mínimo de 2008
+    ASSERT_NEAR(r08.conectores.n_semi_vao_adotado, estudo_caso_v2::n_semi_vao, 0);
+    ASSERT_NEAR(r08.conectores.n_semi_vao_minimo, estudo_caso_v2::n_semi_vao, 0);
+    ASSERT_NEAR(r24.conectores.n_semi_vao_adotado, estudo_caso_v2::n_semi_vao, 0);
+    ASSERT_TRUE(r08.conectores.grau_interacao_atende);
+    ASSERT_TRUE(r24.conectores.grau_interacao_atende);
+    ASSERT_NEAR(r24.conectores.n_semi_vao_minimo, 9, 0);
+}
+
+TEST_CASE("Estudo de caso V2 - verificação completa nas duas edições") {
+    auto r08 = verificar_viga_mista(estudo_caso_v2::configuracao(NormaEdicao::NBR8800_2008));
+    auto r24 = verificar_viga_mista(estudo_caso_v2::configuracao(NormaEdicao::NBR8800_2024));
+
+    // Fase inicial: laje maciça não contém o perfil; FLT com Lb = 3,00 m governa
+    ASSERT_TRUE(!r24.fase1.flt_dispensada);
+    ASSERT_NEAR(r24.fase1.Lb_efetivo_mm, 3000.0, 1e-9);
+    ASSERT_NEAR(r24.fase1.flexao_aco.MRd_kNm, r24.fase1.flexao_aco.MRd_FLT_kNm, 1e-9);
+    ASSERT_PERCENT(r08.fase1.MSd1_kNm, 149.107, 0.01);          // conferido à mão
+    ASSERT_PERCENT(r08.fase2.MSd2_kNm, 325.3937, 0.01);         // conferido à mão
+
+    // Regressão (confrontar com o Apêndice B)
+    ASSERT_PERCENT(r08.fase1.flexao_aco.MRd_kNm, 250.656, 0.01);
+    ASSERT_PERCENT(r24.fase1.flexao_aco.MRd_kNm, 250.656, 0.01);
+    ASSERT_PERCENT(r08.conectores.grau_interacao_eta, 0.540774, 0.01);
+    ASSERT_PERCENT(r24.conectores.grau_interacao_eta, 0.40558, 0.01);
+    ASSERT_PERCENT(r08.fase2.momento_misto.MRd_VM_kNm, 585.1411, 0.01);
+    ASSERT_PERCENT(r24.fase2.momento_misto.MRd_VM_kNm, 550.331, 0.01);
+    ASSERT_PERCENT(r08.flechas.Ief_cd_cm4, 57902.33, 0.01);
+    ASSERT_PERCENT(r24.flechas.Ief_cd_cm4, 53007.92, 0.01);
+    ASSERT_NEAR(r08.flechas.contraflecha_mm, 15.0, 1e-9);
+    ASSERT_PERCENT(r08.flechas.flecha_total_mm, 9.94364, 0.01);
+    ASSERT_PERCENT(r24.flechas.flecha_total_mm, 10.5142, 0.01);
+    ASSERT_PERCENT(r08.flechas.flecha_dano_mm, 7.96012, 0.01);
+    ASSERT_PERCENT(r24.flechas.flecha_dano_mm, 8.60696, 0.01);
+    ASSERT_PERCENT(r08.flechas.tensao_mesa_inferior_MPa, 196.1996, 0.01);
+    ASSERT_PERCENT(r24.flechas.tensao_mesa_inferior_MPa, 200.3341, 0.01);
+
+    ASSERT_TRUE(r08.aprovado_global);
+    ASSERT_TRUE(r24.aprovado_global);
 }

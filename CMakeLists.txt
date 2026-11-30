@@ -16,7 +16,6 @@ set(MOTOR_SOURCES
     src/rotinas_nbr8800.cpp
     src/rotinas_vmp.cpp
     src/verificador.cpp
-    src/vibracao.cpp
 )
 
 # ============================================================================

@@ -2,7 +2,6 @@
 #include "modelos.h"
 #include "rotinas_nbr8800.h"
 #include "rotinas_vmp.h"
-#include "vibracao.h"
 #include <vector>
 #include <string>
 
@@ -32,11 +31,23 @@ struct ResultadoFase1VM {
     nbr8800::ResultadoMomentoResistentePerfil flexao_aco;
     nbr8800::ResultadoCortanteResistentePerfil cortante_aco;
 
+    // Comprimento destravado efetivamente usado na FLT. É zero quando a fôrma de aço
+    // contém a viga lateralmente (flt_dispensada), mesmo que o usuário informe Lb > 0.
+    double Lb_efetivo_mm = 0.0;
+    bool flt_dispensada = false;
+
     double taxa_flexao = 0.0;
     double taxa_cortante = 0.0;
     bool aprovado_flexao = true;
     bool aprovado_cortante = true;
 };
+
+// NBR 8800:2024, L.6.3.2 a): na construção não escorada, o perfil simplesmente apoiado que suporta
+// fôrma de aço de laje mista, devidamente ligada a ele, pode ser considerado contido lateralmente
+// antes de o concreto atingir 0,75 fck. Dispensa apenas a FLT; FLM, FLA e cortante continuam.
+// A NBR 8800:2008 (O.2.3.2) não traz essa permissão: lá vale o Lb informado.
+// Premissa: a viga é biapoiada (único sistema tratado pelo verificador) e a fôrma é ligada ao perfil.
+bool faseConstrucaoContidaPelaForma(const VigaMistaConfig& cfg);
 
 // Resultados consolidados da Fase 2 (Seção Mista) usando ResultadoMomentoPositivoVM e ResultadoCortanteResistentePerfil
 struct ResultadoFase2VM {
@@ -66,12 +77,7 @@ struct RelatorioVigaMista {
     ResultadoFase2VM fase2;
     nbr8800::ResultadoRotinaF costura;
     nbr8800::ResultadoFlechasVM flechas;
-    nbr8800::ResultadoVibracaoPiso vibracao;
-    double b_influencia_mm = 0.0;
 };
-
-// Largura de influência da viga (distância entre vigas secundárias usada nas cargas e na vibração)
-double calcularLarguraInfluencia(const GeometriaVigaMista& geo);
 
 // Funções do Verificador de Viga Mista (despacham para nbr8800::v2008 ou nbr8800::v2024)
 nbr8800::ResultadoRotinaE calcularConectoresVigaMista(const VigaMistaConfig& cfg, double bef_mm);

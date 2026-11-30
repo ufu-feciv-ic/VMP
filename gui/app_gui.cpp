@@ -5,7 +5,6 @@
 #include "catalogo_completo.h"
 #include "calculadora_cargas.h"
 #include "geometria.h"
-#include "vibracao.h"
 #include "estudo_caso.h"
 
 #include "raylib.h"
@@ -611,7 +610,6 @@ int main() {
     // Concreto: Ecs calculado pela norma selecionada (4.6.3.1) ou informado manualmente
     bool ecs_automatico = true;
     int agregado_idx = 1;     // 0 basalto/diabásio, 1 granito/gnaisse, 2 calcário, 3 arenito
-    int ocup_vib_idx = 0;     // Ocupação para vibração (Tabelas I.2 e I.3)
     nbr6120::AssistenteCargasConfig assist_cfg;
 
     while (!WindowShouldClose()) {
@@ -630,16 +628,6 @@ int main() {
             cfg.concreto.Ecs_MPa = (cfg.norma == NormaEdicao::NBR8800_2024)
                 ? nbr8800::v2024::calcularEcsConcreto(cfg.concreto.fck_MPa, cfg.concreto.alpha_ag)
                 : nbr8800::v2008::calcularEcsConcreto(cfg.concreto.fck_MPa, cfg.concreto.alpha_ag);
-        }
-
-        {
-            // Vibração: inércia da laje por unidade de largura. Steel deck com nervuras perpendiculares
-            // usa a inércia da laje mista do catálogo Metform; nos demais casos, tc³/(12·alpha_din).
-            const auto& decks_vib = obter_catalogo_steel_deck();
-            bool deck_perp = (cfg.laje.tipo == LAJE_STEEL_DECK && !cfg.laje.nervura_paralela);
-            cfg.vibracao.Is_laje_mm4_por_mm = (deck_perp && deck_cat_idx >= 0 && deck_cat_idx < (int)decks_vib.size())
-                ? decks_vib[deck_cat_idx].inercia_laje_mista_1e6_mm4_m * 1000.0
-                : 0.0;
         }
 
         // Executa o verificador que reutiliza rotinas_nbr8800 (v2008 / v2024) e rotinas_vmp
@@ -713,7 +701,6 @@ int main() {
                     usar_assistente_cargas = false;
                     ecs_automatico = true;
                     agregado_idx = 1;
-                    ocup_vib_idx = 0;
                     const auto& decks = obter_catalogo_steel_deck();
                     for (int n = 0; n < (int)decks.size(); ++n) {
                         if (std::string(decks[n].chave) == "MF-75|140|80") deck_cat_idx = n;
@@ -1001,7 +988,10 @@ int main() {
                 ImGui::BulletText("Linhas no meio vão: %d linhas [nlin = floor((L/2)/s)]", rel.conectores.n_linhas_meio_vao);
                 ImGui::BulletText("Conectores Adotados: %d por meio vão (%d no total da viga)", rel.conectores.n_semi_vao_adotado, rel.conectores.n_total_adotado);
                 ImGui::BulletText("Necessários p/ Interação Completa (100%%): %d por meio vão (%d no total da viga)", rel.conectores.n_semi_vao_calculado, rel.conectores.nl_conectores);
-                ImGui::BulletText("Necessários p/ Grau Mínimo (eta_min = %.2f): %d por meio vão (%d no total da viga)", rel.conectores.grau_interacao_minimo, rel.conectores.n_semi_vao_minimo, rel.conectores.n_total_minimo);
+                ImGui::BulletText("Sugestão - mínimo que atenderia ao grau mínimo: %d por meio vão (%d no total da viga)", rel.conectores.n_semi_vao_minimo, rel.conectores.n_total_minimo);
+                if (cfg.norma == NormaEdicao::NBR8800_2024) {
+                    ImGui::TextDisabled("     Com esse número, eta_i = %.3f (cr recalculado com o MRd correspondente).", rel.conectores.grau_interacao_minimo_sugestao);
+                }
 
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Esforços e Capacidade Resistente:");
@@ -1031,13 +1021,22 @@ int main() {
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Geometria do Piso:");
                 ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Vão da Viga L (mm)", &cfg.geometria.L_vao_mm, 500.0, 1000.0, "%.0f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Comprimento Destravado Lb (mm)", &cfg.geometria.Lb_mm, 250.0, 500.0, "%.0f");
-                if (laje_idx == 1) {
-                    ImGui::TextDisabled("Steel deck fixado ao perfil contém a mesa: use Lb = 0 na concretagem.");
+                ImGui::Checkbox("Construção Escorada", &cfg.geometria.escorada);
+                {
+                    // L.6.3.2 a) (2024): fôrma ligada ao perfil não escorado o contém lateralmente.
+                    const bool contida_forma = faseConstrucaoContidaPelaForma(cfg);
+                    ImGui::BeginDisabled(contida_forma);
+                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Comprimento Destravado Lb (mm)", &cfg.geometria.Lb_mm, 250.0, 500.0, "%.0f");
+                    ImGui::EndDisabled();
+                    if (contida_forma) {
+                        ImGui::TextDisabled("FLT dispensada (L.6.3.2 a): fôrma de aço ligada ao perfil");
+                        ImGui::TextDisabled("o contém lateralmente na concretagem. Lb não é usado.");
+                    } else if (laje_idx == 1 && cfg.norma == NormaEdicao::NBR8800_2008) {
+                        ImGui::TextDisabled("A NBR 8800:2008 não prevê contenção pela fôrma: informe o Lb.");
+                    }
                 }
                 ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Distância viga esquerda (mm)", &cfg.geometria.dist_esq_mm, 100.0, 500.0, "%.0f");
                 ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Distância viga direita (mm)", &cfg.geometria.dist_dir_mm, 100.0, 500.0, "%.0f");
-                ImGui::Checkbox("Construção Escorada", &cfg.geometria.escorada);
 
                 ImGui::Spacing();
                 ImGui::Separator();
@@ -1183,8 +1182,8 @@ int main() {
                 ImGui::EndTabItem();
             }
 
-            // ABA 5: ESTADOS-LIMITES DE SERVIÇO (FLECHAS E VIBRAÇÃO)
-            if (ImGui::BeginTabItem("ELS & Vibração")) {
+            // ABA 5: ESTADOS-LIMITES DE SERVIÇO (FLECHAS)
+            if (ImGui::BeginTabItem("ELS")) {
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Deslocamentos (Anexo B e L.1.2):");
                 const char* combos[] = { "Quase permanente (ψ2)", "Frequente (ψ1)", "Rara (1,0)" };
@@ -1197,10 +1196,6 @@ int main() {
                 ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Limite L / ...", &cfg.acoes.denominador_limite_flecha, 10.0, 50.0, "%.0f");
                 ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Contraflecha (mm)", &cfg.acoes.contraflecha_mm, 1.0, 5.0, "%.1f");
                 ImGui::Checkbox("Alvenaria solidarizada à viga (δ2+δ3 ≤ 15 mm)", &cfg.acoes.alvenaria_solidarizada);
-                ImGui::Checkbox("Considerar retração do concreto", &cfg.acoes.considerar_retracao);
-                if (cfg.acoes.considerar_retracao) {
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("εsh", &cfg.acoes.eps_sh, 0.00005, 0.0001, "%.5f");
-                }
                 ImGui::BulletText("δg1 = %.1f mm | δ1 = %.1f | δ2 = %.1f | δ3 = %.1f mm",
                     rel.flechas.flecha_g1_mm, rel.flechas.flecha_perm_curta_mm,
                     rel.flechas.flecha_longa_duracao_mm, rel.flechas.flecha_var_max_mm);
@@ -1208,45 +1203,6 @@ int main() {
                     rel.flechas.flecha_total_mm, rel.flechas.limite_total_mm,
                     rel.flechas.flecha_dano_mm, rel.flechas.limite_dano_mm);
                 ImGui::BulletText("Contraflecha sugerida: %.0f mm", rel.flechas.contraflecha_sugerida_mm);
-
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Vibração do Piso (Anexo I, modo A):");
-                ImGui::Checkbox("Verificar vibração", &cfg.vibracao.verificar);
-                if (cfg.vibracao.verificar) {
-                    const auto& ocups_vib = nbr8800::obter_tabela_ocupacoes_vibracao();
-                    static std::vector<const char*> nomes_vib;
-                    if (nomes_vib.empty()) {
-                        for (const auto& o : ocups_vib) nomes_vib.push_back(o.descricao);
-                    }
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::Combo("##OcupVib", &ocup_vib_idx, nomes_vib.data(), (int)nomes_vib.size())) {
-                        nbr8800::aplicar_ocupacao_vibracao(cfg.vibracao, ocups_vib[ocup_vib_idx]);
-                    }
-                    ImGui::Checkbox("Forros e instalações suspensos (+0,010)", &cfg.vibracao.forro_instalacoes_suspensos);
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("β divisórias piso-teto", &cfg.vibracao.beta_divisorias, 0.005, 0.01, "%.3f");
-                    ImGui::Checkbox("Viga interna (kb = 2,0)", &cfg.vibracao.viga_interna);
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Largura do piso np·Lp (m)", &cfg.vibracao.largura_piso_m, 1.0, 5.0, "%.1f");
-                    const char* criterios[] = { "Aceleração de pico a_p", "Fator de resposta R" };
-                    int crit = static_cast<int>(cfg.vibracao.criterio);
-                    ImGui::SetNextItemWidth(input_w * 1.6f);
-                    if (ImGui::Combo("Critério", &crit, criterios, 2)) cfg.vibracao.criterio = static_cast<CriterioVibracao>(crit);
-
-                    const auto& v = rel.vibracao;
-                    if (norma_idx == 0) {
-                        ImGui::BulletText("Is = %.0f mm⁴/mm %s", v.Is_mm4_por_mm,
-                            cfg.vibracao.Is_laje_mm4_por_mm > 0.0 ? "(catálogo Metform)" : "(tc³/12α)");
-                        ImGui::BulletText("δ = %.2f mm  ->  f0 = %.2f Hz%s", v.delta_mm, v.f0_Hz,
-                            v.faixa_metodo_valida ? "" : "  (fora de 3-9 Hz)");
-                        ImGui::BulletText("Bb = %.2f m | M = %.0f kg | β = %.3f", v.Bb_m, v.M_kg, v.beta);
-                        ImGui::BulletText("a_p = %.4f m/s² (lim. %.3f) | R = %.2f (máx. %.0f)",
-                            v.ap_m_s2, v.ap_lim_m_s2, v.R, v.R_max);
-                    } else {
-                        ImGui::BulletText("NBR 8800:2008 L.3.2: δ frequente = %.1f mm ≤ 20 mm",
-                            rel.flechas.flecha_vibracao_2008_mm);
-                    }
-                }
                 ImGui::EndTabItem();
             }
 
@@ -1262,12 +1218,11 @@ int main() {
         ImGui::SetNextWindowSize(ImVec2(painel_dir_w, tabela_h), ImGuiCond_Always);
         ImGui::Begin("Diagnóstico Consolidado ELU & ELS (Verificador)", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
 
-        if (ImGui::BeginTable("KpiTable", 5, ImGuiTableFlags_None)) {
+        if (ImGui::BeginTable("KpiTable", 4, ImGuiTableFlags_None)) {
             ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Momento", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Conexao", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Flecha", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Vibracao", ImGuiTableColumnFlags_WidthStretch);
 
             ImGui::TableNextRow();
 
@@ -1298,18 +1253,6 @@ int main() {
             ImVec4 corFlecha = (rel.flechas.aprovado_flecha) ? corAprovado : corReprovado;
             double razao_L = (rel.flechas.flecha_total_mm > 0.05) ? (cfg.geometria.L_vao_mm / rel.flechas.flecha_total_mm) : 9999.0;
             ImGui::TextColored(corFlecha, "%.1f mm (L/%.0f)", rel.flechas.flecha_total_mm, razao_L);
-
-            ImGui::TableSetColumnIndex(4);
-            ImGui::Text("Vibração:");
-            if (!cfg.vibracao.verificar) {
-                ImGui::TextDisabled("não verificada");
-            } else if (norma_idx == 0) {
-                ImVec4 corVib = rel.vibracao.aprovado ? corAprovado : corReprovado;
-                ImGui::TextColored(corVib, "f0 = %.2f Hz", rel.vibracao.f0_Hz);
-            } else {
-                ImVec4 corVib = (rel.flechas.flecha_vibracao_2008_mm <= 20.0) ? corAprovado : corReprovado;
-                ImGui::TextColored(corVib, "δ = %.1f mm", rel.flechas.flecha_vibracao_2008_mm);
-            }
 
             ImGui::EndTable();
         }

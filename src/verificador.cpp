@@ -20,12 +20,10 @@ nbr8800::ResultadoRotinaE calcularConectoresVigaMista(const VigaMistaConfig& cfg
     }
 }
 
-double calcularLarguraInfluencia(const GeometriaVigaMista& geo) {
-    if (geo.eh_viga_borda) {
-        double d_prox = (geo.dist_esq_mm > 0.0) ? geo.dist_esq_mm : geo.dist_dir_mm;
-        return d_prox / 2.0 + geo.dist_borda_mm;
-    }
-    return (geo.dist_esq_mm + geo.dist_dir_mm) / 2.0;
+bool faseConstrucaoContidaPelaForma(const VigaMistaConfig& cfg) {
+    return cfg.norma == NormaEdicao::NBR8800_2024
+        && cfg.laje.tipo == LAJE_STEEL_DECK
+        && !cfg.geometria.escorada;
 }
 
 RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
@@ -52,14 +50,18 @@ RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
     rel.fase1.MSd1_kNm = (rel.fase1.qSd1_kN_m * L_m * L_m) / 8.0;
     rel.fase1.VSd1_kN = (rel.fase1.qSd1_kN_m * L_m) / 2.0;
 
+    // L.6.3.2 a) (2024): fôrma de aço ligada ao perfil biapoiado o contém lateralmente na concretagem.
+    rel.fase1.flt_dispensada = faseConstrucaoContidaPelaForma(cfg);
+    rel.fase1.Lb_efetivo_mm = rel.fase1.flt_dispensada ? 0.0 : cfg.geometria.Lb_mm;
+
     if (cfg.norma == NormaEdicao::NBR8800_2024) {
         rel.fase1.flexao_aco = nbr8800::v2024::calcularMomentoResistentePerfil(
-            perfil, cfg.aco, cfg.geometria.Lb_mm, cfg.geometria.Cb
+            perfil, cfg.aco, rel.fase1.Lb_efetivo_mm, cfg.geometria.Cb
         );
         rel.fase1.cortante_aco = nbr8800::v2024::calcularCortanteResistentePerfil(perfil, cfg.aco);
     } else {
         rel.fase1.flexao_aco = nbr8800::v2008::calcularMomentoResistentePerfil(
-            perfil, cfg.aco, cfg.geometria.Lb_mm, cfg.geometria.Cb
+            perfil, cfg.aco, rel.fase1.Lb_efetivo_mm, cfg.geometria.Cb
         );
         rel.fase1.cortante_aco = nbr8800::v2008::calcularCortanteResistentePerfil(perfil, cfg.aco);
     }
@@ -109,9 +111,32 @@ RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
             perfil, cfg.aco, cfg.geometria.L_vao_mm, cfg.geometria.escorada,
             rel.fase2.MSd2_kNm, rel.fase2.momento_misto.MRd_VM_kNm
         );
-        rel.conectores.n_semi_vao_minimo = static_cast<int>(std::ceil(rel.conectores.grau_interacao_minimo * rel.conectores.Fhd_kN / std::max(1e-3, rel.conectores.QRd_kN)));
-        rel.conectores.n_total_minimo = 2 * rel.conectores.n_semi_vao_minimo;
         rel.conectores.grau_interacao_atende = (rel.conectores.grau_interacao_eta >= rel.conectores.grau_interacao_minimo - 1e-5);
+
+        // Sugestão de conectores mínimos. A verificação acima usa o eta ADOTADO (dado de entrada),
+        // sem ciclo. Já o "mínimo que atenderia" exige busca: com menos conectores o MRd cai, cr sobe
+        // e eta_i sobe. Como eta(n) cresce e eta_i(n) não cresce com n, o primeiro n que atende é o menor.
+        const double Fhd = rel.conectores.Fhd_kN;
+        const double QRd = std::max(1e-3, rel.conectores.QRd_kN);
+        const int n_max = std::max(1, rel.conectores.n_semi_vao_calculado); // interação completa sempre atende
+        rel.conectores.n_semi_vao_minimo = n_max;
+        rel.conectores.grau_interacao_minimo_sugestao = rel.conectores.grau_interacao_minimo;
+        for (int n = 1; n <= n_max; ++n) {
+            const double eta_n = std::min(1.00, n * QRd / std::max(1e-3, Fhd));
+            const double MRd_n = nbr8800::v2024::calcularMomentoPositivoVM(
+                perfil, cfg.aco, cfg.concreto, laje_calc, 1.10, 1.40, eta_n * Fhd
+            ).MRd_VM_kNm;
+            const double eta_i_n = nbr8800::v2024::calcularGrauInteracaoMinimo(
+                perfil, cfg.aco, cfg.geometria.L_vao_mm, cfg.geometria.escorada,
+                rel.fase2.MSd2_kNm, MRd_n
+            );
+            if (eta_n >= eta_i_n - 1e-5) {
+                rel.conectores.n_semi_vao_minimo = n;
+                rel.conectores.grau_interacao_minimo_sugestao = eta_i_n;
+                break;
+            }
+        }
+        rel.conectores.n_total_minimo = 2 * rel.conectores.n_semi_vao_minimo;
     } else {
         rel.fase2.momento_misto = nbr8800::v2008::calcularMomentoPositivoVM(
             perfil, cfg.aco, cfg.concreto, laje_calc, 1.10, 1.40, Fhd_conectores_kN
@@ -119,6 +144,7 @@ RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
         rel.fase2.cortante_misto = rel.fase1.cortante_aco;
         rel.conectores.n_semi_vao_minimo = static_cast<int>(std::ceil(rel.conectores.grau_interacao_minimo * rel.conectores.Fhd_kN / std::max(1e-3, rel.conectores.QRd_kN)));
         rel.conectores.n_total_minimo = 2 * rel.conectores.n_semi_vao_minimo;
+        rel.conectores.grau_interacao_minimo_sugestao = rel.conectores.grau_interacao_minimo; // 2008: não depende de MRd
         rel.conectores.grau_interacao_atende = (rel.conectores.grau_interacao_eta >= rel.conectores.grau_interacao_minimo - 1e-5);
     }
 
@@ -156,22 +182,13 @@ RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
     }
 
     // ========================================================================
-    // 5b. ELS: VIBRAÇÃO DO PISO (2024: Anexo I, modo A | 2008: L.3.2)
-    // ========================================================================
-    rel.b_influencia_mm = calcularLarguraInfluencia(cfg.geometria);
-    if (cfg.vibracao.verificar) {
-        rel.vibracao = nbr8800::calcularVibracaoPisoAnexoI(
-            perfil, cfg.aco, laje_calc, cfg.geometria.L_vao_mm, rel.b_influencia_mm,
-            rel.fase1.g1_kN_m, rel.fase2.g2_kN_m, rel.fase2.q2_kN_m, cfg.vibracao
-        );
-    }
-
-    // ========================================================================
     // 6. MONTAGEM DO QUADRO DE DIAGNÓSTICO CONSOLIDADO
     // ========================================================================
     rel.itens.push_back({
         "Flexão Fase 1 (Perfil Isolado)",
-        "Flambagem Lateral com Torção e Flambagens Locais (Rotina B)",
+        rel.fase1.flt_dispensada
+            ? "FLM e FLA (Rotina B); FLT dispensada: fôrma de aço ligada ao perfil (L.6.3.2 a)"
+            : "Flambagem Lateral com Torção e Flambagens Locais (Rotina B)",
         rel.fase1.MSd1_kNm,
         rel.fase1.flexao_aco.MRd_kNm,
         "kN.m",
@@ -279,32 +296,6 @@ RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
         rel.flechas.taxa_flecha_dano,
         rel.flechas.aprovado_flecha_dano
     });
-
-    if (cfg.vibracao.verificar) {
-        if (cfg.norma == NormaEdicao::NBR8800_2024) {
-            const bool por_ap = (cfg.vibracao.criterio == CriterioVibracao::ACELERACAO_PICO);
-            rel.itens.push_back({
-                "ELS Vibração do Piso",
-                por_ap ? "Aceleração de pico a_p (Anexo I, modo A)" : "Fator de resposta R (Anexo I, modo A)",
-                por_ap ? rel.vibracao.ap_m_s2 : rel.vibracao.R,
-                por_ap ? rel.vibracao.ap_lim_m_s2 : rel.vibracao.R_max,
-                por_ap ? "m/s²" : "-",
-                rel.vibracao.utilizacao,
-                rel.vibracao.aprovado
-            });
-        } else {
-            const double lim = 20.0;
-            rel.itens.push_back({
-                "ELS Vibração do Piso",
-                "Deslocamento frequente sem parcela diferida <= 20 mm (L.3.2)",
-                rel.flechas.flecha_vibracao_2008_mm,
-                lim,
-                "mm",
-                rel.flechas.flecha_vibracao_2008_mm / lim,
-                rel.flechas.flecha_vibracao_2008_mm <= lim
-            });
-        }
-    }
 
     for (const auto& item : rel.itens) {
         if (!item.aprovado) {

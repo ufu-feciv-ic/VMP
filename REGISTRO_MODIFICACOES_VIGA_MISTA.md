@@ -313,3 +313,43 @@ Este documento registra todas as alterações, inclusões e extensões de códig
 ### 4. Testes
 - **Criado:** `tests/test_estudo_caso.cpp` — calibração ponta a ponta com a planilha (49 grandezas, tolerância 0,01%; desvio real ≤ 2,4e-15), gabarito independente de vibração (laje maciça, garagem), seção ELS, limite de 15 mm, critério 2008 e regras de $R_g$/$R_p$/espaçamento. Suíte: 36 testes, todos aprovados.
 - Atualizados dois valores de regressão que refletiam os erros corrigidos (FLA 2008; seção semicompacta com LNE na laje: 395,01 → 383,97 kN·m, conferido à mão).
+
+---
+
+## [2026-11-28] - FLT da Fase 1 dispensada pela fôrma de aço (NBR 8800:2024, L.6.3.2 a)
+
+- **Base normativa:** L.6.3.2 a) da NBR 8800:2024 — na construção não escorada, o perfil simplesmente apoiado que suporta fôrma de aço de laje mista, devidamente ligada a ele, pode ser considerado contido lateralmente antes de o concreto atingir 0,75 $f_{ck}$. Lajes de outros tipos: perfil destravado. A NBR 8800:2008 (O.2.3.2 a) não traz essa permissão.
+- **Motor (`verificador.cpp/.h`):** nova função `faseConstrucaoContidaPelaForma(cfg)` (2024 + *steel deck* + não escorada). Nesse caso a FLT usa $L_b = 0$ independentemente do valor informado; `ResultadoFase1VM` ganhou `flt_dispensada` e `Lb_efetivo_mm`. FLM, FLA e cortante da Fase 1 continuam verificadas. A descrição do item "Flexão Fase 1" no quadro de diagnóstico indica a dispensa e o item normativo.
+- **Premissa declarada:** fôrma devidamente ligada ao perfil (não verificável pelo programa).
+- **GUI:** campo $L_b$ desabilitado quando a dispensa se aplica, com nota explicativa; na 2008 com *steel deck*, aviso de que o $L_b$ deve ser informado.
+- **Testes:** novo caso em `tests/test_estudo_caso.cpp` (V1 com $L_b$ = 9 m: dispensa em 2024, FLT governando em 2008, sem dispensa para escorada ou laje maciça). Suíte: 37 testes, todos aprovados. O caso V1 já usava $L_b = 0$; tabelas do TCC inalteradas.
+
+---
+
+## [2026-11-28] - Sugestão de conectores mínimos autoconsistente (NBR 8800:2024, L.6.3.1.1.2)
+
+- **Problema:** a verificação do grau de interação já era exata (η adotado é dado de entrada → $M_{Rd}(\eta)$ → $c_r$ → $\eta_i$). Porém a informação auxiliar "conectores necessários p/ grau mínimo" era $\lceil \eta_i F_{hd}/Q_{Rd} \rceil$ com o $c_r$ do η **adotado**. Ao reduzir os conectores até esse número, $M_{Rd}$ cai, $c_r$ sobe e $\eta_i$ sobe: a sugestão podia não atender (V1 com cargas da Fase 2 ×1,7: 9 pinos, η = 0,304 < η_i = 0,346).
+- **Correção (`verificador.cpp`):** busca do menor $n$ por meio vão com $\eta(n) \ge \eta_i(c_r(M_{Rd}(\eta(n))))$. Como η(n) cresce e $\eta_i(n)$ não cresce com $n$, o primeiro $n$ que atende é o mínimo. Novo campo `grau_interacao_minimo_sugestao` (η_i válido para a sugestão). Na 2008 o cálculo não muda ($\eta_i$ não depende de $M_{Rd}$).
+- **GUI:** a linha passa a ser rotulada como sugestão, com o η_i correspondente; o "atende / não atende" continua sendo do η adotado.
+- **Testes:** novo caso em `tests/test_estudo_caso.cpp` (fatores 1,0 / 1,4 / 1,7 / 2,0: $n_{min}$ atende e $n_{min}-1$ não). Suíte: 38 testes, todos aprovados. V1 mantém 9 pinos por meio vão; tabelas do TCC inalteradas.
+
+---
+
+## [2026-11-28] - Remoção da retração e da vibração (alinhamento com a versão atual do TCC)
+
+- **Retração:** mantida apenas no código, como opção desligada por padrão (`AcoesPiso::considerar_retracao = false`), para comparar com o exemplo de Carvalho (2024), que a inclui. Não é exigida pela NBR 8800 e não faz parte da verificação do TCC: o estudo de caso V1 não a considera ($\delta_2 = \delta_{fl}$) e a GUI não tem mais o controle. Novo teste "Comparação com Carvalho (2024), retração ligada" reproduz $\delta_{sh}$ = 4,564 mm e os totais da planilha (E266-E280).
+- **Vibração:** removidos `src/vibracao.cpp`, `include/vibracao.h`, `ParametrosVibracao`/`CriterioVibracao`, `RelatorioVigaMista::vibracao`, `b_influencia_mm`, `calcularLarguraInfluencia` e o critério indireto da 2008 (L.3.2, `flecha_vibracao_2008_mm`). O quadro de diagnóstico não tem mais o item de vibração.
+- **GUI:** aba renomeada para *ELS* (só flechas); retirados o controle de retração, a seção de vibração e a coluna de vibração do painel de indicadores.
+- **Estudo de caso V1:** sem retração e sem vibração. Flechas: $\delta_{max}$ = 12,55 → 7,98 mm; $\delta_2+\delta_3$ = 12,44 → 7,88 mm. Os valores esperados nos testes são os da planilha menos $\delta_{sh}$ = 4,5642 mm (a planilha soma essa parcela). ELU e conectores inalterados.
+- **Gerador `vmp_tabelas`:** linhas de retração e vibração e colunas $f_0$/$a_p$ do estudo de vão removidas; `docs/DADOS_NUMERICOS_E_TABELAS_TCC.md` regenerado.
+- **Testes:** removidos os dois testes de vibração (V1 e laje maciça/garagem); teste de alvenaria mantido sem o critério de vibração 2008; adicionado o teste de comparação com Carvalho. Suíte: 37 testes, todos aprovados.
+- **Não alterado:** os textos em `docs/` (LaTeX, GUIA, MEMORIA, TCC .md) ainda citam retração e vibração.
+
+---
+
+## [2026-11-29] - Estudo de caso V2 (laje maciça) e gerador de tabelas na numeração do Capítulo 4
+
+- **Novo (`include/estudo_caso.h`):** `estudo_caso_v2`. Mesmos vão, perfil, espaçamento, concreto, g2 e q da V1. Laje maciça tc = 120 mm (g1 = 8,91 kN/m), pinos Ø19 × 100 mm, 12 por semivão (s = 375 mm), que é exatamente o mínimo da NBR 8800:2008. Fase inicial com Lb = 3,00 m e Cb = 1,0 (a FLT é verificada). Contraflecha de 15 mm.
+- **Resultados V2:** QRd 94,13 → 70,60 kN; η 0,541 → 0,406; ηi 0,519 → 0,280; MRd 585,14 → 550,33 kN·m; δmax 9,94 → 10,51 mm. Atende nas duas edições.
+- **Gerador `vmp_tabelas`:** reorganizado para gerar as Tabelas 5 a 11 do texto, no mesmo formato e na mesma ordem. Números com separador de milhar e sinal de menos (−). Na Tabela 5, a diferença relativa aparece em % com duas casas, e o maior valor vai numa nota. Saem os estudos de vão e de fck, que não são citados no texto atual. Fica o estudo de k nervuras, como apoio ao parágrafo sobre redução de conectores.
+- **Testes:** dois casos novos da V2. Valores conferidos à mão: QRd, Fhd, ηi de 2008, MSd. Os demais são de regressão, a confrontar com o Apêndice B. Suíte: 39 testes, todos aprovados.

@@ -96,8 +96,12 @@ struct ResultadoRotinaE {
     int n_total_adotado = 0;            // Total de conectores efetivamente adotados no vão: 2 * n_semi_vao_adotado
     int n_semi_vao_calculado = 0;       // Conectores por meio vão necessários p/ 100% (interação completa): ceil(Fhd / QRd)
     int nl_conectores = 0;              // Total de conectores no vão p/ 100%: 2 * n_semi_vao_calculado
-    int n_semi_vao_minimo = 0;          // Conectores por meio vão necessários p/ atender eta_i: ceil(eta_i * Fhd / QRd)
-    int n_total_minimo = 0;             // Total de conectores necessários p/ atender eta_i: 2 * n_semi_vao_minimo
+    // Sugestão (não é verificação): menor n por meio vão que atenderia ao grau mínimo.
+    // 2008: ceil(eta_i * Fhd / QRd). 2024: eta_i depende de cr = MSd/MRd(eta(n)), então o verificador
+    // busca o menor n com eta(n) >= eta_i(n) (ver verificar_viga_mista).
+    int n_semi_vao_minimo = 0;
+    int n_total_minimo = 0;             // 2 * n_semi_vao_minimo
+    double grau_interacao_minimo_sugestao = 0.0; // eta_i válido para a sugestão n_semi_vao_minimo
     int nt_max_mesa = 1;                // Número máximo de pinos por linha suportados pela largura da mesa do perfil
     bool alerta_ancoragem_deck = false; // Se deck perp e s > 450 mm, requer fixação adicional da fôrma (solda tampão)
     double el_espacamento_mm = 0.0;     // Espaçamento longitudinal adotado (mm)
@@ -174,7 +178,8 @@ ResultadoSecaoHomogeneizadaELS calcularSecaoHomogeneizadaELS(
 //   delta_g1 = k·g1/Ia                         (não escorada; 0 se escorada)
 //   delta1   = delta_g1 + k·g2/Ief,s            (permanentes, sem efeitos de longa duração)
 //   delta_fl = k·g_mista·(1/Ief,l − 1/Ief,s)     (acréscimo por fluência)
-//   delta_sh = Psh·esh·L² / (8·E·Ief,l)          (retração, opcional – AISC 360-16 C-I3)
+//   delta_sh = Psh·esh·L² / (8·E·Ief,l)          (retração: opcional e desligada por padrão; não exigida
+//                                               pela NBR 8800, só para comparar com Carvalho (2024))
 //   delta2   = delta_fl + delta_sh
 //   delta3   = k·psi·q/Ief,s + k·psi2·q·(1/Ief,l − 1/Ief,s)
 //   delta_max = delta1 + delta2 + delta3 − min(contraflecha; delta1) <= L/350
@@ -198,7 +203,7 @@ struct ResultadoFlechasVM {
     double flecha_g1_mm = 0.0;            // delta_g1: perfil isolado na concretagem
     double flecha_perm_curta_mm = 0.0;    // delta1
     double flecha_fluencia_mm = 0.0;      // delta_fl
-    double flecha_retracao_mm = 0.0;      // delta_sh
+    double flecha_retracao_mm = 0.0;      // delta_sh (0 se considerar_retracao = false)
     double flecha_longa_duracao_mm = 0.0; // delta2 = delta_fl + delta_sh
     double flecha_var_max_mm = 0.0;       // delta3 na combinação de delta_max
     double flecha_var_dano_mm = 0.0;      // delta3 na combinação de dano
@@ -214,9 +219,6 @@ struct ResultadoFlechasVM {
     double taxa_flecha_dano = 0.0;
     bool aprovado_flecha = true;
     bool aprovado_flecha_dano = true;
-
-    // NBR 8800:2008 L.3.2: deslocamento na combinação frequente, sem parcela dependente do tempo
-    double flecha_vibracao_2008_mm = 0.0;
 
     // Verificação de tensão em serviço na mesa inferior (O.2.3.2-b / L.2.3.2-b)
     double tensao_mesa_inferior_MPa = 0.0;

@@ -80,22 +80,65 @@ inline VigaMistaConfig configuracao(NormaEdicao norma = NormaEdicao::NBR8800_202
     cfg.acoes.combinacao_flecha_max = CombinacaoServico::QUASE_PERMANENTE;
     cfg.acoes.combinacao_flecha_dano = CombinacaoServico::RARA;
     cfg.acoes.alvenaria_solidarizada = false;
-    cfg.acoes.considerar_retracao = true;
-    cfg.acoes.eps_sh = 0.0002;
-
-    cfg.vibracao.verificar = true;
-    cfg.vibracao.Ec_din_MPa = 38000.0;
-    cfg.vibracao.psi_vib = 0.10;
-    cfg.vibracao.forro_instalacoes_suspensos = true;
-    cfg.vibracao.beta_ocupacao = 0.010;     // escritórios convencionais
-    cfg.vibracao.beta_divisorias = 0.0;
-    cfg.vibracao.viga_interna = true;
-    cfg.vibracao.largura_piso_m = 20.0;
-    cfg.vibracao.Is_laje_mm4_por_mm = 13.17e6 / 1000.0; // catálogo Metform MF-75|140|80
-    cfg.vibracao.criterio = CriterioVibracao::ACELERACAO_PICO;
-    cfg.vibracao.ap_lim_m_s2 = 0.050;
-    cfg.vibracao.R_max = 8.0;
     return cfg;
 }
 
 } // namespace estudo_caso_v1
+
+// ============================================================================
+// ESTUDO DE CASO DO TCC - VIGA V2 (laje maciça)
+// Mesmos vão, perfil, espaçamento entre vigas, concreto, método construtivo, g2 e q da V1.
+// Laje maciça moldada no local, tc = 120 mm; pinos Ø19 x 100 mm (fu = 415 MPa).
+// Conexão = mínimo exigido pela NBR 8800:2008 (12 pinos por semivão, s = 375 mm),
+// para responder se uma viga dimensionada pela edição anterior atende à de 2024.
+// Fase inicial: travamentos provisórios nos terços do vão (Lb = 3,00 m; Cb = 1,0);
+// a laje maciça não contém o perfil durante a concretagem, então a FLT é verificada.
+// Contraflecha de 15 mm (deslocamento do perfil isolado arredondado para baixo a múltiplo de 5).
+// ============================================================================
+
+namespace estudo_caso_v2 {
+
+constexpr double binf_m = estudo_caso_v1::binf_m;
+constexpr double tc_mm = 120.0;
+constexpr double g_concreto_kN_m = (tc_mm / 1000.0) * 25.0 * binf_m;  // 3,00 kN/m² x 2,8 m
+constexpr double g_perfil_kN_m = estudo_caso_v1::g_perfil_kN_m;
+constexpr double g1_kN_m = g_concreto_kN_m + g_perfil_kN_m;
+constexpr double q1_kN_m = estudo_caso_v1::q1_kN_m;
+constexpr double g2_kN_m = estudo_caso_v1::g2_kN_m;
+constexpr double q2_kN_m = estudo_caso_v1::q2_kN_m;
+
+constexpr double gamma_g1_construcao = (1.25 * g_concreto_kN_m + 1.15 * g_perfil_kN_m) / g1_kN_m;
+constexpr double gamma_g1_normal = (1.35 * g_concreto_kN_m + 1.25 * g_perfil_kN_m) / g1_kN_m;
+
+// Mínimo da NBR 8800:2008: n = ceil(eta_i·Fhd/QRd) = ceil(0,5186 x 2088,82 / 94,13) = 12 por semivão.
+// Conferido no teste "Estudo de caso V2 - conexão igual ao mínimo da NBR 8800:2008".
+constexpr int n_semi_vao = 12;
+constexpr double espacamento_mm = 4500.0 / n_semi_vao;  // 375 mm
+
+inline VigaMistaConfig configuracao(NormaEdicao norma = NormaEdicao::NBR8800_2024) {
+    VigaMistaConfig cfg = estudo_caso_v1::configuracao(norma);
+
+    cfg.laje = Laje{};
+    cfg.laje.tipo = LAJE_MACICA;
+    cfg.laje.tc_mm = tc_mm;
+    cfg.laje.hF_mm = 0.0;
+    cfg.laje.nervura_paralela = false;
+
+    cfg.conector.h = 100.0;
+    cfg.conector.nt = 1;
+    cfg.conector.espacamento_adotado_mm = espacamento_mm;
+
+    cfg.geometria.Lb_mm = 3000.0;
+    cfg.geometria.Cb = 1.0;
+
+    cfg.acoes.g1_kN_m = g1_kN_m;
+    cfg.acoes.q1_kN_m = q1_kN_m;
+    cfg.acoes.g2_kN_m = g2_kN_m;
+    cfg.acoes.q2_kN_m = q2_kN_m;
+    cfg.acoes.gamma_g1 = gamma_g1_construcao;
+    cfg.acoes.gamma_g1_fase2 = gamma_g1_normal;
+    cfg.acoes.contraflecha_mm = 15.0;
+    return cfg;
+}
+
+} // namespace estudo_caso_v2

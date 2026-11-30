@@ -795,8 +795,11 @@ ResultadoFlechasVM calcularFlechasVM(
         res.flecha_fluencia_mm = k * (g1 + g2) * fluencia;
     }
 
+    // Retração: não é exigida pela NBR 8800 (não faz parte da verificação do TCC). Mantida como
+    // opção, desligada por padrão, só para comparar com o exemplo de Carvalho (2024), que a inclui.
+    // Modelo do comentário I3 da AISC 360-16: Psh = eps_sh·(Ec/3)·bef·tc;
+    // esh = distância do centro da laje à LNE de longa duração.
     if (acoes.considerar_retracao) {
-        // Psh = eps_sh·(Ec/3)·bef·tc ; esh = distância do centro da laje à LNE de longa duração
         const double Psh_N = acoes.eps_sh * (concreto.Ecs_MPa / 3.0) * laje.bef_mm * laje.tc_mm;
         const double esh_mm = perfil.d + laje.hF_mm + laje.tc_mm / 2.0 - res.secao_longa.yLN_mm;
         res.flecha_retracao_mm = Psh_N * esh_mm * Lv_mm * Lv_mm / (8.0 * E * Ief_ld);
@@ -821,9 +824,6 @@ ResultadoFlechasVM calcularFlechasVM(
     res.taxa_flecha_dano = res.flecha_dano_mm / res.limite_dano_mm;
     res.aprovado_flecha = (res.taxa_flecha_total <= 1.00);
     res.aprovado_flecha_dano = (res.taxa_flecha_dano <= 1.00);
-
-    // NBR 8800:2008 L.3.2: permanentes (sem parcela dependente do tempo) + psi1·q, vigas biapoiadas
-    res.flecha_vibracao_2008_mm = res.flecha_perm_curta_mm + k * acoes.psi1 * q / Ief_cd;
 
     // Tensão na mesa inferior em serviço (O.2.3.2-b / L.2.3.2-b: combinação rara de serviço)
     const double L_m = Lv_mm / 1000.0;
