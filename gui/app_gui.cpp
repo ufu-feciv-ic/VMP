@@ -604,8 +604,9 @@ int main() {
     int laje_idx = 0;         // 0 = Maciça, 1 = Steel Deck
     int orient_deck_idx = 0;  // 0 = Perpendicular, 1 = Paralela
 
-    // Estado do Assistente de Cargas (NBR 6120:2019)
-    bool usar_assistente_cargas = true;
+    // Ações: 0 = automático (g1 e q1 pela ferramenta; g2 e q2 informados), 1 = manual (kN/m)
+    int modo_cargas = 0;
+    cargas::EntradasCargas entradas_cargas;
 
     // Concreto: Ecs calculado pela norma selecionada (4.6.3.1) ou informado manualmente
     bool ecs_automatico = true;
@@ -628,6 +629,11 @@ int main() {
             cfg.concreto.Ecs_MPa = (cfg.norma == NormaEdicao::NBR8800_2024)
                 ? nbr8800::v2024::calcularEcsConcreto(cfg.concreto.fck_MPa, cfg.concreto.alpha_ag)
                 : nbr8800::v2008::calcularEcsConcreto(cfg.concreto.fck_MPa, cfg.concreto.alpha_ag);
+        }
+
+        // Ações automáticas: recalculadas a cada quadro, para acompanhar perfil, laje e vão
+        if (modo_cargas == 0) {
+            cargas::aplicar_cargas(cfg, cargas::calcular_cargas_viga(cfg, entradas_cargas));
         }
 
         // Executa o verificador que reutiliza rotinas_nbr8800 (v2008 / v2024) e rotinas_vmp
@@ -698,7 +704,7 @@ int main() {
                     perfil_idx = 3;
                     laje_idx = 1;
                     orient_deck_idx = 0;
-                    usar_assistente_cargas = false;
+                    modo_cargas = 1;  // estudo de caso: ações já calculadas em estudo_caso.h
                     ecs_automatico = true;
                     agregado_idx = 1;
                     const auto& decks = obter_catalogo_steel_deck();
@@ -788,6 +794,7 @@ int main() {
                     if (dimensoes_mudaram) {
                         // Zera as propriedades derivadas e recalcula imediatamente, antes de exibi-las
                         cfg.perfil.nome = "Perfil Customizado";
+                        cfg.perfil.massa_kg_m = 0.0;  // sem catálogo: peso estimado por Ag x 7850
                         cfg.perfil.r = 0.0; cfg.perfil.d1 = 0.0;
                         cfg.perfil.Ag = 0.0; cfg.perfil.Ix = 0.0; cfg.perfil.Iy = 0.0;
                         cfg.perfil.Wx = 0.0; cfg.perfil.Wy = 0.0; cfg.perfil.Zx = 0.0; cfg.perfil.Zy = 0.0;
@@ -1042,126 +1049,98 @@ int main() {
                 ImGui::Separator();
                 ImGui::Spacing();
 
-                ImGui::Checkbox("Usar Assistente / Calculadora de Cargas (NBR 6120:2019)", &usar_assistente_cargas);
-                if (usar_assistente_cargas) {
+                const char* modos_cargas[] = {
+                    "Automático: g1 e q1 pela ferramenta; g2 e q2 informados",
+                    "Manual: g1, q1, g2 e q2 lineares (comparações)"
+                };
+                ImGui::Text("Entrada das Ações:");
+                ImGui::SetNextItemWidth(-1.0f);
+                ImGui::Combo("##ModoCargasCombo", &modo_cargas, modos_cargas, 2);
+                ImGui::Spacing();
+
+                if (modo_cargas == 0) {
+                    // ---- Parcelas que dependem do projeto: informadas pelo usuário ----
+                    ImGui::TextColored(ImVec4(0.2f, 0.8f, 0.4f, 1.0f), "Informado pelo usuário (por área de piso):");
+                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("g2: permanentes após a cura (kN/m²)", &entradas_cargas.g2_kN_m2, 0.05, 0.25, "%.2f");
+                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("g2: parede sobre a viga (kN/m)", &entradas_cargas.g2_linear_kN_m, 0.5, 1.0, "%.2f");
+                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("q2: uso + divisórias (kN/m²)", &entradas_cargas.q2_kN_m2, 0.25, 0.5, "%.2f");
+
+                    const char* categorias[] = {
+                        "Residencial (ψ1 = 0,4; ψ2 = 0,3)",
+                        "Comercial, escritórios, público (ψ1 = 0,6; ψ2 = 0,4)",
+                        "Bibliotecas, arquivos, depósitos, garagens (ψ1 = 0,7; ψ2 = 0,6)"
+                    };
+                    const char codigos[] = { 'R', 'C', 'A' };
+                    int cat_idx = (entradas_cargas.categoria_psi == 'R') ? 0 : (entradas_cargas.categoria_psi == 'A') ? 2 : 1;
+                    ImGui::Text("Categoria do uso (NBR 8800, Tabela 2):");
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (ImGui::Combo("##CategoriaPsiCombo", &cat_idx, categorias, 3)) entradas_cargas.categoria_psi = codigos[cat_idx];
+
+                    // Ajudante opcional: só preenche os três campos acima
+                    if (ImGui::CollapsingHeader("Ajuda: compor g2 e q2 pela NBR 6120:2019")) {
+                        auto combo_tabela = [](const char* rotulo, const char* id, int* idx, const std::vector<const char*>& nomes) {
+                            ImGui::Text("%s", rotulo);
+                            ImGui::SetNextItemWidth(-1.0f);
+                            ImGui::Combo(id, idx, nomes.data(), (int)nomes.size());
+                        };
+                        auto nomes_de = [](const auto& tabela) {
+                            std::vector<const char*> v;
+                            for (const auto& item : tabela) v.push_back(item.descricao);
+                            return v;
+                        };
+                        static const auto nomes_ocups = nomes_de(nbr6120::obter_tabela_ocupacoes());
+                        static const auto nomes_divs = nomes_de(nbr6120::obter_tabela_divisorias());
+                        static const auto nomes_revs = nomes_de(nbr6120::obter_tabela_revestimentos());
+                        static const auto nomes_forros = nomes_de(nbr6120::obter_tabela_forros());
+                        static const auto nomes_insts = nomes_de(nbr6120::obter_tabela_instalacoes());
+                        static const auto nomes_paredes = nomes_de(nbr6120::obter_tabela_paredes());
+
+                        combo_tabela("Uso e ocupação (Tabela 10):", "##OcupacaoCombo", &assist_cfg.idx_ocupacao, nomes_ocups);
+                        if (assist_cfg.idx_ocupacao == (int)nomes_ocups.size() - 1) {
+                            ImGui::SetNextItemWidth(input_w);
+                            ImGui::InputDouble("Carga de uso (kN/m²)", &assist_cfg.q_custom_kN_m2, 0.5, 1.0, "%.2f");
+                        }
+                        combo_tabela("Divisórias sem posição definida (Tabela 11):", "##DivisoriaCombo", &assist_cfg.idx_divisoria, nomes_divs);
+                        combo_tabela("Revestimento do piso (Tabela 4):", "##RevestimentoCombo", &assist_cfg.idx_revestimento, nomes_revs);
+                        combo_tabela("Forro (Tabela 8):", "##ForroCombo", &assist_cfg.idx_forro, nomes_forros);
+                        combo_tabela("Instalações suspensas (Tabela 8):", "##InstalacaoCombo", &assist_cfg.idx_instalacao, nomes_insts);
+                        combo_tabela("Parede apoiada sobre a viga (Tabelas 2 e 3):", "##ParedeCombo", &assist_cfg.idx_parede, nomes_paredes);
+                        if (assist_cfg.idx_parede > 0) {
+                            ImGui::SetNextItemWidth(input_w);
+                            ImGui::InputDouble("Altura da parede (m)", &assist_cfg.altura_parede_m, 0.1, 0.5, "%.2f");
+                        }
+
+                        const auto comp = nbr6120::compor_g2_q2_nbr6120(assist_cfg);
+                        ImGui::BulletText("g2 = %.2f kN/m² | parede = %.2f kN/m | q2 = %.2f kN/m² (cat. %c)",
+                            comp.g2_kN_m2, comp.g2_linear_kN_m, comp.q2_kN_m2, comp.categoria_psi);
+                        if (ImGui::Button("Usar estes valores")) {
+                            entradas_cargas.g2_kN_m2 = comp.g2_kN_m2;
+                            entradas_cargas.g2_linear_kN_m = comp.g2_linear_kN_m;
+                            entradas_cargas.q2_kN_m2 = comp.q2_kN_m2;
+                            entradas_cargas.categoria_psi = comp.categoria_psi;
+                        }
+                    }
+
+                    // ---- Parcelas que decorrem da geometria: calculadas pela ferramenta ----
                     ImGui::Spacing();
-                    ImGui::TextColored(ImVec4(0.2f, 0.8f, 0.4f, 1.0f), "Configuração de Uso e Sobrecargas (NBR 6120):");
+                    ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Calculado pela ferramenta:");
+                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Sobrecarga de construção (kN/m²)", &entradas_cargas.q_construcao_kN_m2, 0.25, 0.5, "%.2f");
+                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Peso específico do concreto (kN/m³)", &entradas_cargas.gama_concreto_kN_m3, 0.5, 1.0, "%.1f");
 
-                    // 1. Ocupação
-                    const auto& ocups = nbr6120::obter_tabela_ocupacoes();
-                    static std::vector<const char*> nomes_ocups;
-                    if (nomes_ocups.empty()) {
-                        nomes_ocups.reserve(ocups.size());
-                        for (const auto& item : ocups) nomes_ocups.push_back(item.descricao);
+                    const auto r = cargas::calcular_cargas_viga(cfg, entradas_cargas);
+                    cargas::aplicar_cargas(cfg, r);
+                    ImGui::BulletText("b_inf = %.2f m (média das distâncias às vigas adjacentes)", r.binf_m);
+                    ImGui::BulletText("Concreto: %.4f m³/m² x %.1f kN/m³ = %.3f kN/m² -> %.3f kN/m",
+                        r.consumo_concreto_m3_m2, entradas_cargas.gama_concreto_kN_m3, r.g_concreto_kN_m2, r.g_concreto_kN_m);
+                    if (cfg.laje.tipo == LAJE_STEEL_DECK) {
+                        ImGui::BulletText("Fôrma: %.2f kg/m² (%s) -> %.3f kN/m", r.peso_forma_kg_m2,
+                            r.forma_de_catalogo ? "catálogo Metform" : "interpolado pela espessura", r.g_forma_kN_m);
                     }
-                    ImGui::Text("Uso e Ocupação (Tabela 10):");
-                    ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::Combo("##OcupacaoCombo", &assist_cfg.idx_ocupacao, nomes_ocups.data(), (int)nomes_ocups.size());
-
-                    if (assist_cfg.idx_ocupacao == (int)ocups.size() - 1) {
-                        ImGui::SetNextItemWidth(input_w);
-                        ImGui::InputDouble("Carga de Uso Custom (kN/m²)", &assist_cfg.q_custom_kN_m2, 0.5, 1.0, "%.2f");
-                    }
-
-                    // 2. Divisórias
-                    const auto& divs = nbr6120::obter_tabela_divisorias();
-                    static std::vector<const char*> nomes_divs;
-                    if (nomes_divs.empty()) {
-                        nomes_divs.reserve(divs.size());
-                        for (const auto& item : divs) nomes_divs.push_back(item.descricao);
-                    }
-                    ImGui::Text("Divisórias sem posição definida (Tabela 11):");
-                    ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::Combo("##DivisoriaCombo", &assist_cfg.idx_divisoria, nomes_divs.data(), (int)nomes_divs.size());
-
-                    // 3. Revestimento
-                    const auto& revs = nbr6120::obter_tabela_revestimentos();
-                    static std::vector<const char*> nomes_revs;
-                    if (nomes_revs.empty()) {
-                        nomes_revs.reserve(revs.size());
-                        for (const auto& item : revs) nomes_revs.push_back(item.descricao);
-                    }
-                    ImGui::Text("Revestimento do Piso (Tabela 4):");
-                    ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::Combo("##RevestimentoCombo", &assist_cfg.idx_revestimento, nomes_revs.data(), (int)nomes_revs.size());
-
-                    // 4. Forro
-                    const auto& forros = nbr6120::obter_tabela_forros();
-                    static std::vector<const char*> nomes_forros;
-                    if (nomes_forros.empty()) {
-                        nomes_forros.reserve(forros.size());
-                        for (const auto& item : forros) nomes_forros.push_back(item.descricao);
-                    }
-                    ImGui::Text("Forro do Teto (Tabela 8):");
-                    ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::Combo("##ForroCombo", &assist_cfg.idx_forro, nomes_forros.data(), (int)nomes_forros.size());
-
-                    // 5. Instalações
-                    const auto& insts = nbr6120::obter_tabela_instalacoes();
-                    static std::vector<const char*> nomes_insts;
-                    if (nomes_insts.empty()) {
-                        nomes_insts.reserve(insts.size());
-                        for (const auto& item : insts) nomes_insts.push_back(item.descricao);
-                    }
-                    ImGui::Text("Instalações Suspensas / Dutos (Tabela 8):");
-                    ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::Combo("##InstalacaoCombo", &assist_cfg.idx_instalacao, nomes_insts.data(), (int)nomes_insts.size());
-
-                    // 6. Paredes
-                    const auto& paredes = nbr6120::obter_tabela_paredes();
-                    static std::vector<const char*> nomes_paredes;
-                    if (nomes_paredes.empty()) {
-                        nomes_paredes.reserve(paredes.size());
-                        for (const auto& item : paredes) nomes_paredes.push_back(item.descricao);
-                    }
-                    ImGui::Text("Parede Apoiada sobre a Viga (Tabelas 2 e 3):");
-                    ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::Combo("##ParedeCombo", &assist_cfg.idx_parede, nomes_paredes.data(), (int)nomes_paredes.size());
-
-                    if (assist_cfg.idx_parede > 0) {
-                        ImGui::SetNextItemWidth(input_w);
-                        ImGui::InputDouble("Altura da Parede (m)", &assist_cfg.altura_parede_m, 0.1, 0.5, "%.2f");
-                    }
-
-                    // Calcula automaticamente com base na largura de influência
-                    double binf_calc = (cfg.geometria.dist_esq_mm + cfg.geometria.dist_dir_mm) / 2000.0;
-                    if (binf_calc <= 0.0) binf_calc = 2.0;
-
-                    const auto& decks = obter_catalogo_steel_deck();
-                    double peso_deck_laje = (deck_cat_idx >= 0 && deck_cat_idx < (int)decks.size()) ? decks[deck_cat_idx].peso_proprio_laje_kN_m2 : 2.50;
-                    double consumo_c = (deck_cat_idx >= 0 && deck_cat_idx < (int)decks.size()) ? decks[deck_cat_idx].consumo_concreto_m3_m2 : 0.10;
-
-                    // Estima massa do perfil
-                    double massa_p = (cfg.perfil.Ag > 0.0) ? (cfg.perfil.Ag * 1e-6 * 7850.0) : 52.0;
-
-                    auto res_cargas = nbr6120::calcular_cargas_assistente(
-                        assist_cfg,
-                        binf_calc,
-                        massa_p,
-                        cfg.laje.tipo == LAJE_STEEL_DECK,
-                        peso_deck_laje,
-                        consumo_c,
-                        cfg.laje.tc_mm
-                    );
-
-                    // Atualiza cargas da viga
-                    cfg.acoes.g1_kN_m = res_cargas.g1_linear_kN_m;
-                    cfg.acoes.q1_kN_m = res_cargas.q1_linear_kN_m;
-                    cfg.acoes.g2_kN_m = res_cargas.g2_linear_kN_m;
-                    cfg.acoes.q2_kN_m = res_cargas.q2_linear_kN_m;
-                    cfg.acoes.psi1 = res_cargas.psi1;
-                    cfg.acoes.psi2 = res_cargas.psi2;
-
-                    ImGui::Spacing();
-                    ImGui::TextColored(ImVec4(0.2f, 0.8f, 0.4f, 1.0f), "Resultados Calculados pela NBR 6120 (binf = %.2f m):", binf_calc);
-                    ImGui::BulletText("g1 (Fase 1 - Laje + Perfil): %.3f kN/m", cfg.acoes.g1_kN_m);
-                    ImGui::BulletText("q1 (Fase 1 - Sobrecarga Construtiva): %.3f kN/m", cfg.acoes.q1_kN_m);
-                    ImGui::BulletText("g2 (Fase 2 - Permanentes Pós-Cura): %.3f kN/m", cfg.acoes.g2_kN_m);
-                    ImGui::BulletText("q2 (Fase 2 - Uso e Ocupação Total): %.3f kN/m", cfg.acoes.q2_kN_m);
-                    ImGui::BulletText("Fatores: psi0 = %.2f | psi1 = %.2f | psi2 = %.2f (Cat. %c)",
-                        res_cargas.psi0, res_cargas.psi1, res_cargas.psi2, res_cargas.categoria_psi);
+                    ImGui::BulletText("Perfil: %.1f kg/m (%s) -> %.3f kN/m", r.massa_perfil_kg_m,
+                        r.massa_perfil_de_catalogo ? "catálogo" : "estimado por Ag x 7850", r.g_perfil_kN_m);
+                    ImGui::BulletText("g1 = %.3f | q1 = %.3f | g2 = %.3f | q2 = %.3f kN/m",
+                        r.g1_kN_m, r.q1_kN_m, r.g2_kN_m, r.q2_kN_m);
                 } else {
-                    ImGui::Spacing();
                     ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.2f, 1.0f), "Ações Lineares Diretas (kN/m):");
                     ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Permanente Fase 1 g1 (kN/m)", &cfg.acoes.g1_kN_m, 0.5, 1.0, "%.3f");
                     ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Variável Construção q1 (kN/m)", &cfg.acoes.q1_kN_m, 0.5, 1.0, "%.3f");
@@ -1174,9 +1153,15 @@ int main() {
                 ImGui::Spacing();
                 ImGui::Separator();
                 ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Coeficientes de Ponderação (Tabela 1):");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γg de g1 na construção", &cfg.acoes.gamma_g1, 0.05, 0.1, "%.3f");
+                if (modo_cargas == 0) {
+                    // g1 = concreto moldado no local + aço (perfil e fôrma), ponderados separadamente
+                    ImGui::BulletText("γg de g1 na construção = %.3f (concreto 1,25; aço 1,15)", cfg.acoes.gamma_g1);
+                    ImGui::BulletText("γg de g1 na combinação normal = %.3f (concreto 1,35; aço 1,25)", cfg.acoes.gamma_g1_fase2);
+                } else {
+                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γg de g1 na construção", &cfg.acoes.gamma_g1, 0.05, 0.1, "%.3f");
+                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γg de g1 (combinação normal)", &cfg.acoes.gamma_g1_fase2, 0.05, 0.1, "%.3f");
+                }
                 ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γq da sobrecarga de construção", &cfg.acoes.gamma_q1, 0.05, 0.1, "%.3f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γg de g1 (combinação normal)", &cfg.acoes.gamma_g1_fase2, 0.05, 0.1, "%.3f");
                 ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γg de g2 (combinação normal)", &cfg.acoes.gamma_g2, 0.05, 0.1, "%.3f");
                 ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γq de q2 (combinação normal)", &cfg.acoes.gamma_q2, 0.05, 0.1, "%.3f");
                 ImGui::EndTabItem();

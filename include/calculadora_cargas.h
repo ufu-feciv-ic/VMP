@@ -1,4 +1,6 @@
 #pragma once
+#include "modelos.h"
+#include "catalogo_completo.h"
 #include <string>
 #include <vector>
 
@@ -144,144 +146,194 @@ inline const std::vector<ItemParede>& obter_tabela_paredes() {
 }
 
 // ----------------------------------------------------------------------------
-// Estrutura de Estado para o Assistente de Cargas
+// Ajudante opcional: compõe g2 e q2 (por área) a partir das tabelas acima.
+// Não altera a viga: o resultado só preenche os campos que o usuário informa.
 // ----------------------------------------------------------------------------
 struct AssistenteCargasConfig {
     int idx_ocupacao = 0;
     double q_custom_kN_m2 = 2.50;
-    
-    int idx_divisoria = 2; // 0.75 kN/m² padrão escritório
-    int idx_revestimento = 1; // 1.00 kN/m²
-    int idx_forro = 1; // 0.25 kN/m²
-    int idx_instalacao = 1; // 0.30 kN/m²
-    double contrapiso_espessura_cm = 0.0; // 0.20 kN/m² por cm
+
+    int idx_divisoria = 2;    // 0,75 kN/m² (escritório)
+    int idx_revestimento = 1; // 1,00 kN/m²
+    int idx_forro = 1;        // 0,25 kN/m²
+    int idx_instalacao = 1;   // 0,30 kN/m²
+    double contrapiso_espessura_cm = 0.0; // 0,20 kN/m² por cm
     double outras_permanentes_area_kN_m2 = 0.0;
 
     int idx_parede = 0;
     double altura_parede_m = 2.80;
-    double carga_linear_adicional_kN_m = 0.0;
-
-    // Sobrecarga de construção
-    double qc_construcao_kN_m2 = 1.00; // 1.0 kN/m² construtivo
 };
 
-struct ResultadoCargasAssistente {
-    // Totais em kN/m²
-    double g_concreto_kN_m2 = 0.0;
-    double g_deck_kN_m2 = 0.0;
+struct ComposicaoNBR6120 {
     double g_revestimento_kN_m2 = 0.0;
     double g_forro_kN_m2 = 0.0;
     double g_instalacoes_kN_m2 = 0.0;
     double g_contrapiso_kN_m2 = 0.0;
-    double g2_area_total_kN_m2 = 0.0;
-
+    double g2_kN_m2 = 0.0;          // permanentes pós-cura por área
+    double g2_linear_kN_m = 0.0;    // parede apoiada sobre a viga
     double q_uso_kN_m2 = 0.0;
     double q_div_kN_m2 = 0.0;
-    double q_total_area_kN_m2 = 0.0;
-
-    // Totais lineares na viga (kN/m)
-    double binf_m = 0.0;
-    double g_perfil_linear_kN_m = 0.0;
-    double g_parede_linear_kN_m = 0.0;
-
-    double g1_linear_kN_m = 0.0; // Fase 1: (concreto + deck)*binf + g_perfil
-    double q1_linear_kN_m = 0.0; // Fase 1: qc * binf
-    double g2_linear_kN_m = 0.0; // Fase 2: g2_area * binf + g_parede + adicional
-    double q2_linear_kN_m = 0.0; // Fase 2: q_total_area * binf
-
-    // Fatores psi da ocupação
+    double q2_kN_m2 = 0.0;          // uso + divisórias
     char categoria_psi = 'C';
-    double psi0 = 0.7;
-    double psi1 = 0.6;
-    double psi2 = 0.4;
 };
 
-inline ResultadoCargasAssistente calcular_cargas_assistente(
-    const AssistenteCargasConfig& cfg,
-    double binf_m,
-    double peso_perfil_kg_m,
-    bool eh_steel_deck,
-    double peso_proprio_deck_laje_kN_m2,
-    double consumo_concreto_m3_m2,
-    double espessura_laje_macica_mm = 120.0,
-    double gamma_concreto_kN_m3 = 25.0
-) {
-    ResultadoCargasAssistente res;
-    res.binf_m = (binf_m > 0.0) ? binf_m : 1.0;
+template <class T>
+inline const T* item_seguro(const std::vector<T>& v, int i) {
+    return (i >= 0 && i < (int)v.size()) ? &v[i] : nullptr;
+}
 
-    // 1. Fase 1: Laje fresca + fôrma + perfil
-    if (eh_steel_deck) {
-        if (consumo_concreto_m3_m2 > 0.0) {
-            res.g_concreto_kN_m2 = consumo_concreto_m3_m2 * gamma_concreto_kN_m3;
-        } else {
-            res.g_concreto_kN_m2 = (peso_proprio_deck_laje_kN_m2 > 0.0) ? (peso_proprio_deck_laje_kN_m2 - 0.10) : 2.50;
-        }
-        res.g_deck_kN_m2 = (peso_proprio_deck_laje_kN_m2 > res.g_concreto_kN_m2) ? (peso_proprio_deck_laje_kN_m2 - res.g_concreto_kN_m2) : 0.10;
-    } else {
-        res.g_concreto_kN_m2 = (espessura_laje_macica_mm / 1000.0) * gamma_concreto_kN_m3;
-        res.g_deck_kN_m2 = 0.0;
-    }
+inline ComposicaoNBR6120 compor_g2_q2_nbr6120(const AssistenteCargasConfig& cfg) {
+    ComposicaoNBR6120 res;
+    if (auto* it = item_seguro(obter_tabela_revestimentos(), cfg.idx_revestimento)) res.g_revestimento_kN_m2 = it->peso_kN_m2;
+    if (auto* it = item_seguro(obter_tabela_forros(), cfg.idx_forro)) res.g_forro_kN_m2 = it->peso_kN_m2;
+    if (auto* it = item_seguro(obter_tabela_instalacoes(), cfg.idx_instalacao)) res.g_instalacoes_kN_m2 = it->peso_kN_m2;
+    res.g_contrapiso_kN_m2 = cfg.contrapiso_espessura_cm * 0.20; // argamassa ~20 kN/m³
+    res.g2_kN_m2 = res.g_revestimento_kN_m2 + res.g_forro_kN_m2 + res.g_instalacoes_kN_m2
+                 + res.g_contrapiso_kN_m2 + cfg.outras_permanentes_area_kN_m2;
+    if (auto* it = item_seguro(obter_tabela_paredes(), cfg.idx_parede)) res.g2_linear_kN_m = it->peso_kN_m2_parede * cfg.altura_parede_m;
 
-    res.g_perfil_linear_kN_m = (peso_perfil_kg_m * 9.80665) / 1000.0;
-    res.g1_linear_kN_m = (res.g_concreto_kN_m2 + res.g_deck_kN_m2) * res.binf_m + res.g_perfil_linear_kN_m;
-    res.q1_linear_kN_m = cfg.qc_construcao_kN_m2 * res.binf_m;
-
-    // 2. Fase 2: Permanentes aplicadas pós-cura
-    const auto& revs = obter_tabela_revestimentos();
-    if (cfg.idx_revestimento >= 0 && cfg.idx_revestimento < (int)revs.size()) {
-        res.g_revestimento_kN_m2 = revs[cfg.idx_revestimento].peso_kN_m2;
-    }
-
-    const auto& forros = obter_tabela_forros();
-    if (cfg.idx_forro >= 0 && cfg.idx_forro < (int)forros.size()) {
-        res.g_forro_kN_m2 = forros[cfg.idx_forro].peso_kN_m2;
-    }
-
-    const auto& insts = obter_tabela_instalacoes();
-    if (cfg.idx_instalacao >= 0 && cfg.idx_instalacao < (int)insts.size()) {
-        res.g_instalacoes_kN_m2 = insts[cfg.idx_instalacao].peso_kN_m2;
-    }
-
-    res.g_contrapiso_kN_m2 = cfg.contrapiso_espessura_cm * 0.20; // argamassa ~20 kN/m³ = 0.20 kN/m² por cm
-    res.g2_area_total_kN_m2 = res.g_revestimento_kN_m2 + res.g_forro_kN_m2 + res.g_instalacoes_kN_m2 + res.g_contrapiso_kN_m2 + cfg.outras_permanentes_area_kN_m2;
-
-    const auto& paredes = obter_tabela_paredes();
-    if (cfg.idx_parede >= 0 && cfg.idx_parede < (int)paredes.size()) {
-        res.g_parede_linear_kN_m = paredes[cfg.idx_parede].peso_kN_m2_parede * cfg.altura_parede_m;
-    }
-
-    res.g2_linear_kN_m = res.g2_area_total_kN_m2 * res.binf_m + res.g_parede_linear_kN_m + cfg.carga_linear_adicional_kN_m;
-
-    // 3. Fase 2: Ações variáveis
     const auto& ocups = obter_tabela_ocupacoes();
-    if (cfg.idx_ocupacao >= 0 && cfg.idx_ocupacao < (int)ocups.size()) {
-        if (cfg.idx_ocupacao == (int)ocups.size() - 1) { // personalizado
-            res.q_uso_kN_m2 = cfg.q_custom_kN_m2;
-            res.categoria_psi = 'C';
-        } else {
-            res.q_uso_kN_m2 = ocups[cfg.idx_ocupacao].q_kN_m2;
-            res.categoria_psi = ocups[cfg.idx_ocupacao].categoria_psi;
-        }
+    if (cfg.idx_ocupacao == (int)ocups.size() - 1) {
+        res.q_uso_kN_m2 = cfg.q_custom_kN_m2;
+    } else if (auto* it = item_seguro(ocups, cfg.idx_ocupacao)) {
+        res.q_uso_kN_m2 = it->q_kN_m2;
+        res.categoria_psi = it->categoria_psi;
     }
-
-    const auto& divs = obter_tabela_divisorias();
-    if (cfg.idx_divisoria >= 0 && cfg.idx_divisoria < (int)divs.size()) {
-        res.q_div_kN_m2 = divs[cfg.idx_divisoria].q_adicional_kN_m2;
-    }
-
-    res.q_total_area_kN_m2 = res.q_uso_kN_m2 + res.q_div_kN_m2;
-    res.q2_linear_kN_m = res.q_total_area_kN_m2 * res.binf_m;
-
-    // Fatores psi da Tabela 2 NBR 8800:2024
-    if (res.categoria_psi == 'R') {
-        res.psi0 = 0.5; res.psi1 = 0.4; res.psi2 = 0.3;
-    } else if (res.categoria_psi == 'A') {
-        res.psi0 = 0.8; res.psi1 = 0.7; res.psi2 = 0.6;
-    } else { // 'C'
-        res.psi0 = 0.7; res.psi1 = 0.6; res.psi2 = 0.4;
-    }
-
+    if (auto* it = item_seguro(obter_tabela_divisorias(), cfg.idx_divisoria)) res.q_div_kN_m2 = it->q_adicional_kN_m2;
+    res.q2_kN_m2 = res.q_uso_kN_m2 + res.q_div_kN_m2;
     return res;
 }
 
 } // namespace nbr6120
+
+// ============================================================================
+// Montagem das ações da viga mista
+// A ferramenta calcula o que decorre da geometria escolhida (concreto da laje,
+// fôrma, perfil, sobrecarga de construção e coeficientes de g1 por fase); o
+// usuário informa apenas o que depende do projeto (g2 e q2).
+// ============================================================================
+namespace cargas {
+
+constexpr double g_m_s2 = 9.81;  // mesmo valor da planilha de referência
+
+// NBR 8800 (2008 e 2024), Tabela 1: ações permanentes diretas consideradas separadamente
+constexpr double gamma_g_moldada_local_normal = 1.35;
+constexpr double gamma_g_moldada_local_construcao = 1.25;
+constexpr double gamma_g_metalica_normal = 1.25;
+constexpr double gamma_g_metalica_construcao = 1.15;
+
+struct EntradasCargas {
+    double gama_concreto_kN_m3 = 25.0;   // NBR 6120, Tabela 1: concreto armado
+    double q_construcao_kN_m2 = 1.00;    // sobrecarga de construção (fase inicial)
+    double g2_kN_m2 = 1.55;              // permanentes após a cura, por área (usuário)
+    double g2_linear_kN_m = 0.0;         // permanentes lineares sobre a viga (paredes)
+    double q2_kN_m2 = 3.25;              // variável de uso, por área (usuário)
+    char categoria_psi = 'C';            // NBR 8800, Tabela 2: 'R', 'C' ou 'A'
+};
+
+struct CargasViga {
+    double binf_m = 0.0;
+
+    // Parcelas por área
+    double consumo_concreto_m3_m2 = 0.0;
+    double g_concreto_kN_m2 = 0.0;
+    double peso_forma_kg_m2 = 0.0;
+    bool forma_de_catalogo = false;
+    double g_forma_kN_m2 = 0.0;
+
+    // Perfil
+    double massa_perfil_kg_m = 0.0;
+    bool massa_perfil_de_catalogo = false;
+
+    // Parcelas lineares (kN/m)
+    double g_concreto_kN_m = 0.0;
+    double g_forma_kN_m = 0.0;
+    double g_perfil_kN_m = 0.0;
+    double g1_kN_m = 0.0;
+    double q1_kN_m = 0.0;
+    double g2_kN_m = 0.0;
+    double q2_kN_m = 0.0;
+
+    // Coeficiente equivalente de g1 em cada fase (média ponderada por componente)
+    double gamma_g1_construcao = 0.0;
+    double gamma_g1_normal = 0.0;
+
+    double psi0 = 0.7, psi1 = 0.6, psi2 = 0.4;
+};
+
+inline double largura_influencia_m(const VigaMistaConfig& cfg) {
+    const double b = (cfg.geometria.dist_esq_mm + cfg.geometria.dist_dir_mm) / 2000.0;
+    return (b > 0.0) ? b : 1.0;
+}
+
+// Consumo de concreto por m² de laje. Steel deck: capa + nervuras (tc + hF·bF/eF),
+// que reproduz a coluna de consumo do catálogo Metform.
+inline double consumo_concreto_m3_m2(const Laje& laje) {
+    if (laje.tipo == LAJE_STEEL_DECK && laje.eF_mm > 0.0) {
+        return (laje.tc_mm + laje.hF_mm * laje.bF_mm / laje.eF_mm) / 1000.0;
+    }
+    return laje.tc_mm / 1000.0;
+}
+
+// Média ponderada do coeficiente de g1: concreto moldado no local x aço (perfil e fôrma).
+inline double gamma_equivalente(double g_concreto, double g_aco, double gamma_concreto, double gamma_aco) {
+    const double g = g_concreto + g_aco;
+    return (g > 0.0) ? (gamma_concreto * g_concreto + gamma_aco * g_aco) / g : gamma_concreto;
+}
+
+// NBR 8800, Tabela 2
+inline void fatores_psi(char categoria, double& psi0, double& psi1, double& psi2) {
+    if (categoria == 'R') { psi0 = 0.5; psi1 = 0.4; psi2 = 0.3; }
+    else if (categoria == 'A') { psi0 = 0.8; psi1 = 0.7; psi2 = 0.6; }
+    else { psi0 = 0.7; psi1 = 0.6; psi2 = 0.4; }
+}
+
+inline CargasViga calcular_cargas_viga(const VigaMistaConfig& cfg, const EntradasCargas& e) {
+    CargasViga r;
+    r.binf_m = largura_influencia_m(cfg);
+
+    r.consumo_concreto_m3_m2 = consumo_concreto_m3_m2(cfg.laje);
+    r.g_concreto_kN_m2 = r.consumo_concreto_m3_m2 * e.gama_concreto_kN_m3;
+
+    if (cfg.laje.tipo == LAJE_STEEL_DECK) {
+        const auto pf = peso_forma_metform(cfg.laje.hF_mm, cfg.laje.tf_deck_mm);
+        r.peso_forma_kg_m2 = pf.peso_kg_m2;
+        r.forma_de_catalogo = pf.de_catalogo;
+        r.g_forma_kN_m2 = r.peso_forma_kg_m2 * g_m_s2 / 1000.0;
+    }
+
+    r.massa_perfil_de_catalogo = cfg.perfil.massa_kg_m > 0.0;
+    r.massa_perfil_kg_m = r.massa_perfil_de_catalogo ? cfg.perfil.massa_kg_m : cfg.perfil.Ag * 1e-6 * 7850.0;
+
+    r.g_concreto_kN_m = r.g_concreto_kN_m2 * r.binf_m;
+    r.g_forma_kN_m = r.g_forma_kN_m2 * r.binf_m;
+    r.g_perfil_kN_m = r.massa_perfil_kg_m * g_m_s2 / 1000.0;
+    r.g1_kN_m = r.g_concreto_kN_m + r.g_forma_kN_m + r.g_perfil_kN_m;
+    r.q1_kN_m = e.q_construcao_kN_m2 * r.binf_m;
+    r.g2_kN_m = e.g2_kN_m2 * r.binf_m + e.g2_linear_kN_m;
+    r.q2_kN_m = e.q2_kN_m2 * r.binf_m;
+
+    const double g_aco = r.g_forma_kN_m + r.g_perfil_kN_m;
+    r.gamma_g1_construcao = gamma_equivalente(r.g_concreto_kN_m, g_aco,
+        gamma_g_moldada_local_construcao, gamma_g_metalica_construcao);
+    r.gamma_g1_normal = gamma_equivalente(r.g_concreto_kN_m, g_aco,
+        gamma_g_moldada_local_normal, gamma_g_metalica_normal);
+
+    fatores_psi(e.categoria_psi, r.psi0, r.psi1, r.psi2);
+    return r;
+}
+
+// Copia para a configuração as ações e os coeficientes que a ferramenta calcula.
+// gamma_q1, gamma_g2 e gamma_q2 continuam sendo escolha do usuário.
+inline void aplicar_cargas(VigaMistaConfig& cfg, const CargasViga& r) {
+    cfg.acoes.g1_kN_m = r.g1_kN_m;
+    cfg.acoes.q1_kN_m = r.q1_kN_m;
+    cfg.acoes.g2_kN_m = r.g2_kN_m;
+    cfg.acoes.q2_kN_m = r.q2_kN_m;
+    cfg.acoes.gamma_g1 = r.gamma_g1_construcao;
+    cfg.acoes.gamma_g1_fase2 = r.gamma_g1_normal;
+    cfg.acoes.psi1 = r.psi1;
+    cfg.acoes.psi2 = r.psi2;
+}
+
+} // namespace cargas

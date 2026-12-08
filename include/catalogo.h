@@ -4,6 +4,7 @@
 inline PerfilI perfil_w360x51() {
     PerfilI p;
     p.nome = "W 360 x 51,0";
+    p.massa_kg_m = 51.0;
     p.tipo = LAMINADO;
     p.d = 355.0;
     p.bf = 171.0;
@@ -32,6 +33,7 @@ inline PerfilI perfil_w360x51() {
 inline PerfilI perfil_w360x57_8() {
     PerfilI p;
     p.nome = "W 360 x 57,8";
+    p.massa_kg_m = 57.8;
     p.tipo = LAMINADO;
     p.d = 358.0;
     p.bf = 172.0;
@@ -64,6 +66,7 @@ inline PerfilI perfil_w360x57_8() {
 inline PerfilI perfil_w460x52() {
     PerfilI p;
     p.nome = "W 460 x 52,0";
+    p.massa_kg_m = 52.0;
     p.tipo = LAMINADO;
     p.d = 450.0;
     p.bf = 152.0;
@@ -165,6 +168,7 @@ inline CaboProtensao cabo_190RB() {
 inline PerfilI perfil_w460x89() {
     PerfilI p;
     p.nome = "W 460 x 89";
+    p.massa_kg_m = 89.0;
     p.tipo = LAMINADO;
     p.d = 463.0;
     p.bf = 192.0;

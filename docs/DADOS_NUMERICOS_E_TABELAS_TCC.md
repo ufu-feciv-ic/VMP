@@ -38,12 +38,12 @@ Nota para o texto: retração habilitada só nesta comparação (δsh = 4,56 mm)
 | MRd do perfil isolado (kN·m) | 250,66 | — | 250,66 | — |
 | QRd (kN) | 94,13 | — | 70,60 | — |
 | Fhd (kN) | 2 088,82 | — | 2 088,82 | — |
-| η | 0,5408 | — | 0,4056 | — |
+| η | 0,7210 | — | 0,5408 | — |
 | ηi | 0,5186 | — | 0,2800 | — |
-| MRd da seção mista (kN·m) | 585,14 | — | 550,33 | — |
-| Ief (cm⁴) | 57 902 | — | 53 008 | — |
-| δmax (mm) | 9,94 | — | 10,51 | — |
-| σ na face inferior do perfil (MPa) | 196,2 | — | 200,3 | — |
+| MRd da seção mista (kN·m) | 621,26 | — | 585,14 | — |
+| Ief (cm⁴) | 63 554 | — | 57 902 | — |
+| δmax (mm) | 9,38 | — | 9,94 | — |
+| σ na face inferior do perfil (MPa) | 191,8 | — | 196,2 | — |
 
 Fonte: elaborado pelo autor. As colunas do cálculo manual vêm do Apêndice B.
 
@@ -95,14 +95,14 @@ Fonte: elaborado pelo autor.
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Momento fletor, fase inicial | 149,11 kN·m | 250,66 kN·m | 59,5 % | 149,11 kN·m | 250,66 kN·m | 59,5 % |
 | Força cortante, fase inicial | 66,27 kN | 643,58 kN | 10,3 % | 66,27 kN | 643,58 kN | 10,3 % |
-| Grau de interação | ηi = 0,519 | η = 0,541 | 95,9 % | ηi = 0,280 | η = 0,406 | 69,0 % |
-| Espaçamento dos conectores | 375 mm | 960 mm | 39,1 % | 375 mm | 960 mm | 39,1 % |
+| Grau de interação | ηi = 0,519 | η = 0,721 | 71,9 % | ηi = 0,280 | η = 0,541 | 51,8 % |
+| Espaçamento dos conectores | 274 mm | 960 mm | 28,5 % | 274 mm | 960 mm | 28,5 % |
 | Altura do conector | 76 mm (mínimo) | 100 mm | 76,0 % | 76 mm (mínimo) | 100 mm | 76,0 % |
-| Momento fletor, fase final | 325,39 kN·m | 585,14 kN·m | 55,6 % | 325,39 kN·m | 550,33 kN·m | 59,1 % |
+| Momento fletor, fase final | 325,39 kN·m | 621,26 kN·m | 52,4 % | 325,39 kN·m | 585,14 kN·m | 55,6 % |
 | Força cortante, fase final | 144,62 kN | 643,58 kN | 22,5 % | 144,62 kN | 643,58 kN | 22,5 % |
-| Tensão na face inferior do perfil | 196,2 MPa | 345,0 MPa | 56,9 % | 200,3 MPa | 345,0 MPa | 58,1 % |
-| Deslocamento máximo, δmax | 9,94 mm | 25,71 mm | 38,7 % | 10,51 mm | 25,71 mm | 40,9 % |
-| Deslocamento δ2 + δ3, combinação rara | 7,96 mm | 25,71 mm | 31,0 % | 8,61 mm | 25,71 mm | 33,5 % |
+| Tensão na face inferior do perfil | 191,8 MPa | 345,0 MPa | 55,6 % | 196,2 MPa | 345,0 MPa | 56,9 % |
+| Deslocamento máximo, δmax | 9,38 mm | 25,71 mm | 36,5 % | 9,94 mm | 25,71 mm | 38,7 % |
+| Deslocamento δ2 + δ3, combinação rara | 7,32 mm | 25,71 mm | 28,5 % | 7,96 mm | 25,71 mm | 31,0 % |
 
 Resultado: NBR 8800:2008 — **atende**; NBR 8800:2024 — **atende** a todas as verificações.
 
@@ -114,13 +114,13 @@ Fonte: elaborado pelo autor.
 | :--- | ---: | ---: | ---: |
 | QRd (kN) | 94,13 | 70,60 | −25,0 % |
 | Fhd (kN) | 2 088,82 | 2 088,82 | 0,0 % |
-| n entre o apoio e o meio do vão | 12 | 12 | 0,0 % |
-| η | 0,541 | 0,406 | −25,0 % |
+| n entre o apoio e o meio do vão | 16 | 16 | 0,0 % |
+| η | 0,721 | 0,541 | −25,0 % |
 | ηi | 0,519 | 0,280 | −46,0 % |
-| MRd da seção mista (kN·m) | 585,14 | 550,33 | −5,9 % |
-| Ief (cm⁴) | 57 902 | 53 008 | −8,5 % |
-| δmax (mm) | 9,94 | 10,51 | 5,7 % |
-| σ na face inferior do perfil (MPa) | 196,2 | 200,3 | 2,1 % |
+| MRd da seção mista (kN·m) | 621,26 | 585,14 | −5,8 % |
+| Ief (cm⁴) | 63 554 | 57 902 | −8,9 % |
+| δmax (mm) | 9,38 | 9,94 | 6,0 % |
+| σ na face inferior do perfil (MPa) | 191,8 | 196,2 | 2,3 % |
 
 Fonte: elaborado pelo autor.
 
@@ -129,12 +129,12 @@ Fonte: elaborado pelo autor.
 | Grandeza | V1 (2008) | V1 (2024) | V2 (2008) | V2 (2024) |
 | :--- | ---: | ---: | ---: | ---: |
 | QRd (kN) | 70,60 | 70,60 | 94,13 | 70,60 |
-| η | 0,541 | 0,541 | 0,541 | 0,406 |
+| η | 0,541 | 0,541 | 0,721 | 0,541 |
 | ηi | 0,519 | 0,280 | 0,519 | 0,280 |
-| Margem η − ηi | 0,022 | 0,261 | 0,022 | 0,126 |
+| Margem η − ηi | 0,022 | 0,261 | 0,202 | 0,261 |
 | nmin entre o apoio e o meio do vão | 16 | 9 | 12 | 9 |
-| MRd da seção mista (kN·m) | 607,73 | 607,73 | 585,14 | 550,33 |
-| δmax (mm) | 7,98 | 7,98 | 9,94 | 10,51 |
+| MRd da seção mista (kN·m) | 607,73 | 607,73 | 621,26 | 585,14 |
+| δmax (mm) | 7,98 | 7,98 | 9,38 | 9,94 |
 | Atende a todas as verificações | Sim | Sim | Sim | Sim |
 
 Fonte: elaborado pelo autor.
@@ -201,30 +201,30 @@ Ações lineares: g1 = 8,910 kN/m; qc = 2,80 kN/m; g2 = 4,34 kN/m; q = 9,10 kN/m
 | Coeficientes de grupo e posição | $R_g \cdot R_p$ | 1,00 | 0,75 | — |
 | Resistência de um conector | $Q_{Rd}$ | 94,13 | 70,60 | kN |
 | Força de cisalhamento de cálculo | $F_{hd}$ | 2 088,82 | 2 088,82 | kN |
-| Espaçamento adotado | $s$ | 375 | 375 | mm |
-| Conectores entre apoio e meio do vão (adotados) | $n$ | 12 | 12 | un |
+| Espaçamento adotado | $s$ | 274 | 274 | mm |
+| Conectores entre apoio e meio do vão (adotados) | $n$ | 16 | 16 | un |
 | Conectores para interação completa | $n_{compl}$ | 23 | 30 | un |
-| Grau de interação | $\eta$ | 0,5408 | 0,4056 | — |
+| Grau de interação | $\eta$ | 0,7210 | 0,5408 | — |
 | Grau de interação mínimo | $\eta_i$ | 0,5186 | 0,2800 | — |
 | Conectores mínimos entre apoio e meio do vão | $n_{min}$ | 12 | 9 | un |
 | Momento solicitante, fase final | $M_{Sd}$ | 325,39 | 325,39 | kN·m |
-| Compressão no concreto | $C_{cd}$ | 1 129,58 | 847,18 | kN |
-| Compressão no perfil | $C_{ad}$ | 479,62 | 620,82 | kN |
-| Altura do bloco comprimido na laje | $a$ | 27,56 | 20,67 | mm |
-| LNP a partir do topo do perfil | $y_p$ | 10,06 | 55,25 | mm |
-| Momento resistente da seção mista | $M_{Rd}$ | 585,14 | 550,33 | kN·m |
+| Compressão no concreto | $C_{cd}$ | 1 506,10 | 1 129,58 | kN |
+| Compressão no perfil | $C_{ad}$ | 291,36 | 479,62 | kN |
+| Altura do bloco comprimido na laje | $a$ | 36,75 | 27,56 | mm |
+| LNP a partir do topo do perfil | $y_p$ | 6,11 | 10,06 | mm |
+| Momento resistente da seção mista | $M_{Rd}$ | 621,26 | 585,14 | kN·m |
 | Força cortante solicitante, fase final | $V_{Sd}$ | 144,62 | 144,62 | kN |
 | Inércia homogeneizada, curta duração | $I_{tr}$ | 71 049 | 71 049 | cm⁴ |
 | Inércia homogeneizada, longa duração | $I_{tr,\infty}$ | 57 285 | 57 285 | cm⁴ |
-| Inércia efetiva, curta duração | $I_{ef}$ | 57 902 | 53 008 | cm⁴ |
-| Inércia efetiva, longa duração | $I_{ef,\infty}$ | 47 781 | 44 243 | cm⁴ |
+| Inércia efetiva, curta duração | $I_{ef}$ | 63 554 | 57 902 | cm⁴ |
+| Inércia efetiva, longa duração | $I_{ef,\infty}$ | 51 867 | 47 781 | cm⁴ |
 | Flecha de $g_1$ no perfil isolado | $\delta_{g1}$ | 17,81 | 17,81 | mm |
-| Flecha das permanentes, curta duração | $\delta_1$ | 21,01 | 21,31 | mm |
-| Flecha de longa duração | $\delta_2$ | 0,68 | 0,69 | mm |
-| Flecha das variáveis (quase permanente) | $\delta_3$ | 3,25 | 3,51 | mm |
-| Flecha total sem contraflecha | $\delta_1+\delta_2+\delta_3$ | 24,94 | 25,51 | mm |
+| Flecha das permanentes, curta duração | $\delta_1$ | 20,73 | 21,01 | mm |
+| Flecha de longa duração | $\delta_2$ | 0,66 | 0,68 | mm |
+| Flecha das variáveis (quase permanente) | $\delta_3$ | 3,00 | 3,25 | mm |
+| Flecha total sem contraflecha | $\delta_1+\delta_2+\delta_3$ | 24,38 | 24,94 | mm |
 | Contraflecha | $\delta_0$ | 15,00 | 15,00 | mm |
-| Flecha máxima | $\delta_{max}$ | 9,94 | 10,51 | mm |
-| Flecha pós-cura (combinação rara) | $\delta_2+\delta_3$ | 7,96 | 8,61 | mm |
+| Flecha máxima | $\delta_{max}$ | 9,38 | 9,94 | mm |
+| Flecha pós-cura (combinação rara) | $\delta_2+\delta_3$ | 7,32 | 7,96 | mm |
 | Limite $L/350$ | $\delta_{lim}$ | 25,71 | 25,71 | mm |
-| Tensão na face inferior do perfil | $\sigma$ | 196,2 | 200,3 | MPa |
+| Tensão na face inferior do perfil | $\sigma$ | 191,8 | 196,2 | MPa |

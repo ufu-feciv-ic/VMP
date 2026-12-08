@@ -186,6 +186,7 @@ inline PerfilI criar_perfil_do_catalogo(const InfoPerfilCatalogo& info) {
     PerfilI p;
     p.nome = info.nome;
     p.tipo = info.tipo;
+    p.massa_kg_m = info.massa_kg_m;
     p.d = info.d_mm;
     p.bf = info.bf_mm;
     p.tw = info.tw_mm;
@@ -275,4 +276,55 @@ inline const std::vector<InfoSteelDeckMetform>& obter_catalogo_steel_deck() {
         { "MF-75|200|125", "MF-75", 200.0, 1.25, 75.0, 274.0, 137.0, 3.97, 0.1625, 43.51 },
     };
     return catalogo;
+}
+
+// ----------------------------------------------------------------------------
+// Peso próprio da fôrma de aço Metform (chapa isolada, kg/m²)
+// Catálogo Metform, propriedades físicas por 1 000 mm de largura (planilha de
+// referência, aba Metform, A62:F67). O peso é proporcional à espessura nominal
+// (MF-50: 10,49 kg/m² por mm; MF-75: 11,71 kg/m² por mm), o que permite
+// interpolar espessuras fora da tabela.
+// ----------------------------------------------------------------------------
+struct InfoPesoFormaMetform {
+    const char* modelo;
+    double hF_mm;
+    double espessura_mm;
+    double peso_kg_m2;
+};
+
+inline const std::vector<InfoPesoFormaMetform>& obter_pesos_forma_metform() {
+    static const std::vector<InfoPesoFormaMetform> tabela = {
+        { "MF-50", 50.0, 0.80,  8.39 },
+        { "MF-50", 50.0, 0.95,  9.97 },
+        { "MF-50", 50.0, 1.25, 13.11 },
+        { "MF-75", 75.0, 0.80,  9.37 },
+        { "MF-75", 75.0, 0.95, 11.12 },
+        { "MF-75", 75.0, 1.25, 14.63 },
+    };
+    return tabela;
+}
+
+struct PesoFormaResultado {
+    double peso_kg_m2 = 0.0;
+    bool de_catalogo = false;  // true: valor tabelado; false: interpolado pela espessura
+};
+
+// Peso da chapa pelo modelo mais próximo de hF; espessura fora da tabela é escalada
+// linearmente a partir do valor de 0,80 mm do mesmo modelo.
+inline PesoFormaResultado peso_forma_metform(double hF_mm, double espessura_mm) {
+    PesoFormaResultado res;
+    const auto& tab = obter_pesos_forma_metform();
+    const double hF_modelo = (std::abs(hF_mm - 50.0) <= std::abs(hF_mm - 75.0)) ? 50.0 : 75.0;
+    const InfoPesoFormaMetform* ref = nullptr;
+    for (const auto& item : tab) {
+        if (item.hF_mm != hF_modelo) continue;
+        if (std::abs(item.espessura_mm - espessura_mm) < 0.005 && std::abs(hF_mm - hF_modelo) < 0.5) {
+            res.peso_kg_m2 = item.peso_kg_m2;
+            res.de_catalogo = true;
+            return res;
+        }
+        if (!ref) ref = &item;
+    }
+    if (ref && espessura_mm > 0.0) res.peso_kg_m2 = ref->peso_kg_m2 * espessura_mm / ref->espessura_mm;
+    return res;
 }

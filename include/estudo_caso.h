@@ -89,8 +89,8 @@ inline VigaMistaConfig configuracao(NormaEdicao norma = NormaEdicao::NBR8800_202
 // ESTUDO DE CASO DO TCC - VIGA V2 (laje maciça)
 // Mesmos vão, perfil, espaçamento entre vigas, concreto, método construtivo, g2 e q da V1.
 // Laje maciça moldada no local, tc = 120 mm; pinos Ø19 x 100 mm (fu = 415 MPa).
-// Conexão = mínimo exigido pela NBR 8800:2008 (12 pinos por semivão, s = 375 mm),
-// para responder se uma viga dimensionada pela edição anterior atende à de 2024.
+// Mesma disposição de conectores da V1: um pino a cada 274 mm (16 por semivão), para que a
+// diferença entre as vigas se deva ao sistema de laje (Rp 1,00 -> 0,75 na laje maciça).
 // Fase inicial: travamentos provisórios nos terços do vão (Lb = 3,00 m; Cb = 1,0);
 // a laje maciça não contém o perfil durante a concretagem, então a FLT é verificada.
 // Contraflecha de 15 mm (deslocamento do perfil isolado arredondado para baixo a múltiplo de 5).
@@ -110,10 +110,9 @@ constexpr double q2_kN_m = estudo_caso_v1::q2_kN_m;
 constexpr double gamma_g1_construcao = (1.25 * g_concreto_kN_m + 1.15 * g_perfil_kN_m) / g1_kN_m;
 constexpr double gamma_g1_normal = (1.35 * g_concreto_kN_m + 1.25 * g_perfil_kN_m) / g1_kN_m;
 
-// Mínimo da NBR 8800:2008: n = ceil(eta_i·Fhd/QRd) = ceil(0,5186 x 2088,82 / 94,13) = 12 por semivão.
-// Conferido no teste "Estudo de caso V2 - conexão igual ao mínimo da NBR 8800:2008".
-constexpr int n_semi_vao = 12;
-constexpr double espacamento_mm = 4500.0 / n_semi_vao;  // 375 mm
+// Mesma disposição da V1: espaçamento igual ao passo da MF-75 (274 mm) -> floor(4500 / 274) = 16 por semivão.
+constexpr double espacamento_mm = 274.0;
+constexpr int n_semi_vao = 16;
 
 inline VigaMistaConfig configuracao(NormaEdicao norma = NormaEdicao::NBR8800_2024) {
     VigaMistaConfig cfg = estudo_caso_v1::configuracao(norma);

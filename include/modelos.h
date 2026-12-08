@@ -64,6 +64,7 @@ enum TipoConector {
 struct PerfilI {
     std::string nome = "Perfil Customizado";
     TipoFabricacao tipo = LAMINADO;
+    double massa_kg_m = 0.0; // Massa nominal do catálogo (kg/m); 0 = estimar por Ag x 7850 kg/m³
 
     // Dimensões nominais (mm)
     double d = 0.0;   // Altura total

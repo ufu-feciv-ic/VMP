@@ -353,3 +353,36 @@ Este documento registra todas as alterações, inclusões e extensões de códig
 - **Resultados V2:** QRd 94,13 → 70,60 kN; η 0,541 → 0,406; ηi 0,519 → 0,280; MRd 585,14 → 550,33 kN·m; δmax 9,94 → 10,51 mm. Atende nas duas edições.
 - **Gerador `vmp_tabelas`:** reorganizado para gerar as Tabelas 5 a 11 do texto, no mesmo formato e na mesma ordem. Números com separador de milhar e sinal de menos (−). Na Tabela 5, a diferença relativa aparece em % com duas casas, e o maior valor vai numa nota. Saem os estudos de vão e de fck, que não são citados no texto atual. Fica o estudo de k nervuras, como apoio ao parágrafo sobre redução de conectores.
 - **Testes:** dois casos novos da V2. Valores conferidos à mão: QRd, Fhd, ηi de 2008, MSd. Os demais são de regressão, a confrontar com o Apêndice B. Suíte: 39 testes, todos aprovados.
+
+---
+
+## [2026-12-07] - Calculadora de ações: parcelas automáticas, γ de g1 por fase e modo manual
+
+- **Divisão das ações:** a ferramenta calcula o que decorre da geometria: concreto da laje, fôrma, perfil, sobrecarga de construção (1,0 kN/m², editável) e $b_{inf}$. O usuário informa g2 (kN/m² e kN/m para paredes), q2 (kN/m²) e a categoria de uso, que define ψ1 e ψ2 pela Tabela 2 da NBR 8800.
+- **Novo núcleo (`include/calculadora_cargas.h`, namespace `cargas`):** `calcular_cargas_viga(cfg, entradas)` e `aplicar_cargas(cfg, r)`. γg1 por fase é a média ponderada por componente, pela Tabela 1: concreto moldado no local 1,25 na construção e 1,35 na combinação normal; aço (perfil e fôrma) 1,15 e 1,25. γq1, γg2 e γq2 continuam escolha do usuário.
+- **Correções em relação ao assistente anterior:**
+  - **Fôrma:** o peso vinha de "peso da laje − concreto", que era negativo para o MF-75 140/0,80 e caía em 0,10 kN/m². Agora vem da tabela Metform da planilha de referência: MF-50 8,39/9,97/13,11 e MF-75 9,37/11,12/14,63 kg/m². Espessuras fora da tabela são interpoladas linearmente, pois o peso é proporcional a t.
+  - **Concreto do steel deck:** o consumo vem de tc + hF·bF/eF, que reproduz a coluna do catálogo para todas as fôrmas e vale também para geometria editada.
+  - **Perfil:** a massa vem do catálogo (novo campo `PerfilI::massa_kg_m`). Perfil paramétrico usa Ag × 7850. Adotado g = 9,81, como na planilha.
+  - **Recálculo:** as ações automáticas são recalculadas a cada quadro, antes de `verificar_viga_mista`, e não só com a aba "Vão & Cargas" aberta.
+- **NBR 6120:** as tabelas de ocupação, revestimento, forro, instalações, paredes e divisórias viram um ajudante opcional (`compor_g2_q2_nbr6120`), que só preenche os campos g2/q2.
+- **GUI:**
+  - modo *Automático* (padrão) ou *Manual*; o Manual tem g1, q1, g2, q2, ψ e todos os γ editáveis, para comparações;
+  - o menu Exemplos carrega a V1 em modo Manual;
+  - o perfil paramétrico zera a massa de catálogo ao editar dimensões.
+- **Estudos de caso:** `estudo_caso.h` inalterado, com os valores já calculados. Novo teste confirma que `calcular_cargas_viga` reproduz g1, q1, g2, q2, γg1 e ψ da V1 e da V2. `docs/DADOS_NUMERICOS_E_TABELAS_TCC.md` regenerado sem diferença.
+- **Testes:** o teste antigo do assistente foi trocado por quatro: ajudante 6120, fôrma e consumo, reprodução de V1/V2, perfil sem massa. Suíte: 42 testes, 41 aprovados. A falha ("Estudo de caso V1 - ELU e conectores") vem de uma edição anterior não commitada em `tests/test_estudo_caso.cpp`: o esperado de MSd1 e MRd foi trocado para 136,58625 e 343,718, mas a planilha tem 136,6001 (E91) e 343,7141 (E118).
+
+---
+
+## [2026-12-07] - Viga V2 com a mesma disposição de conectores da V1
+
+- **Alteração (`include/estudo_caso.h`):** a V2 deixa de usar o mínimo da NBR 8800:2008 (12 por semivão, s = 375 mm). Passa à disposição da V1: s = 274 mm, 16 por semivão, 32 no total.
+- **Resultados V2 (2008 → 2024):**
+  - QRd 94,13 → 70,60 kN; η 0,721 → 0,541; ηi 0,519 → 0,280;
+  - MRd 621,26 → 585,14 kN·m; Ief 63 554 → 57 902 cm⁴; δmax 9,38 → 9,94 mm; σ 191,8 → 196,2 MPa.
+  - Atende nas duas edições. nmin = 12 em 2008 e 9 em 2024.
+  - Fase inicial inalterada (MRd 250,66 kN·m, FLT com Lb = 3 m).
+- **Observação:** na 2024, η da V2 é igual ao da V1 (16 × 70,60 / 2 088,82 = 0,541), porque Rp = 0,75 nas duas lajes. Também os valores da V2 em 2024 coincidem com os da V2 antiga em 2008, já que 16 × 70,60 = 12 × 94,13.
+- **Testes:** o caso "conexão igual ao mínimo da NBR 8800:2008" virou "mesma disposição de conectores da V1", com η conferido à mão (n·QRd/Fhd). Regressões atualizadas. Suíte: 42 testes, 41 aprovados; a falha da V1 (MSd1/MRd) é a edição local anterior já registrada.
+- **Tabelas:** `docs/DADOS_NUMERICOS_E_TABELAS_TCC.md` regenerado (Tabelas 9, 10 e 11 e apoio da V2).

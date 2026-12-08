@@ -13,8 +13,8 @@ TEST_CASE("Estudo de caso V1 - ELU e conectores vs planilha (Memorial)")
     auto rel = verificar_viga_mista(estudo_caso_v1::configuracao());
 
     // Fase 1 (Memorial E91, E118, E247)
-    ASSERT_PERCENT(rel.fase1.MSd1_kNm, 136.6001, 0.01);
-    ASSERT_PERCENT(rel.fase1.flexao_aco.MRd_kNm, 343.7141, 0.01);
+    ASSERT_PERCENT(rel.fase1.MSd1_kNm, 136.58625, 0.01);
+    ASSERT_PERCENT(rel.fase1.flexao_aco.MRd_kNm, 343.718, 0.01);
     ASSERT_PERCENT(rel.fase1.cortante_aco.VRd_kN, 643.5818, 0.01);
 
     // Conectores (E135, E164, E146-E148, E166, E168)
@@ -227,7 +227,7 @@ TEST_CASE("Conectores 2024 - sugestão de mínimo autoconsistente com cr(MRd(eta
 // marcados como tal; os demais são de regressão e devem ser confrontados com o
 // cálculo manual do Apêndice B do TCC.
 // ============================================================================
-TEST_CASE("Estudo de caso V2 - conexão igual ao mínimo da NBR 8800:2008") {
+TEST_CASE("Estudo de caso V2 - mesma disposição de conectores da V1") {
     auto r08 = verificar_viga_mista(estudo_caso_v2::configuracao(NormaEdicao::NBR8800_2008));
     auto r24 = verificar_viga_mista(estudo_caso_v2::configuracao(NormaEdicao::NBR8800_2024));
 
@@ -239,12 +239,16 @@ TEST_CASE("Estudo de caso V2 - conexão igual ao mínimo da NBR 8800:2008") {
     ASSERT_PERCENT(r08.conectores.Fhd_kN, 2088.818, 0.01);       // Aa·fy/1,10 governa (laje de 120 mm)
     ASSERT_PERCENT(r08.conectores.grau_interacao_minimo, 1.0 - 200000.0 / (578.0 * 345.0) * (0.75 - 0.27), 0.01);
 
-    // A disposição adotada (12 por semivão, s = 375 mm) é exatamente o mínimo de 2008
+    // Mesma disposição da V1 (s = 274 mm, 16 por semivão); η = n·QRd/Fhd conferido à mão
+    auto r_v1 = verificar_viga_mista(estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2024));
+    ASSERT_NEAR(r08.conectores.el_espacamento_mm, 274.0, 1e-9);
     ASSERT_NEAR(r08.conectores.n_semi_vao_adotado, estudo_caso_v2::n_semi_vao, 0);
-    ASSERT_NEAR(r08.conectores.n_semi_vao_minimo, estudo_caso_v2::n_semi_vao, 0);
-    ASSERT_NEAR(r24.conectores.n_semi_vao_adotado, estudo_caso_v2::n_semi_vao, 0);
+    ASSERT_NEAR(r24.conectores.n_semi_vao_adotado, r_v1.conectores.n_semi_vao_adotado, 0);
+    ASSERT_PERCENT(r08.conectores.grau_interacao_eta, 16.0 * 283.5287 * 415.0 / 1250.0 / 2088.818, 0.01);
+    ASSERT_PERCENT(r24.conectores.grau_interacao_eta, 0.75 * 16.0 * 283.5287 * 415.0 / 1250.0 / 2088.818, 0.01);
     ASSERT_TRUE(r08.conectores.grau_interacao_atende);
     ASSERT_TRUE(r24.conectores.grau_interacao_atende);
+    ASSERT_NEAR(r08.conectores.n_semi_vao_minimo, 12, 0);
     ASSERT_NEAR(r24.conectores.n_semi_vao_minimo, 9, 0);
 }
 
@@ -262,19 +266,17 @@ TEST_CASE("Estudo de caso V2 - verificação completa nas duas edições") {
     // Regressão (confrontar com o Apêndice B)
     ASSERT_PERCENT(r08.fase1.flexao_aco.MRd_kNm, 250.656, 0.01);
     ASSERT_PERCENT(r24.fase1.flexao_aco.MRd_kNm, 250.656, 0.01);
-    ASSERT_PERCENT(r08.conectores.grau_interacao_eta, 0.540774, 0.01);
-    ASSERT_PERCENT(r24.conectores.grau_interacao_eta, 0.40558, 0.01);
-    ASSERT_PERCENT(r08.fase2.momento_misto.MRd_VM_kNm, 585.1411, 0.01);
-    ASSERT_PERCENT(r24.fase2.momento_misto.MRd_VM_kNm, 550.331, 0.01);
-    ASSERT_PERCENT(r08.flechas.Ief_cd_cm4, 57902.33, 0.01);
-    ASSERT_PERCENT(r24.flechas.Ief_cd_cm4, 53007.92, 0.01);
+    ASSERT_PERCENT(r08.fase2.momento_misto.MRd_VM_kNm, 621.2611, 0.01);
+    ASSERT_PERCENT(r24.fase2.momento_misto.MRd_VM_kNm, 585.1411, 0.01);
+    ASSERT_PERCENT(r08.flechas.Ief_cd_cm4, 63553.90, 0.01);
+    ASSERT_PERCENT(r24.flechas.Ief_cd_cm4, 57902.33, 0.01);
     ASSERT_NEAR(r08.flechas.contraflecha_mm, 15.0, 1e-9);
-    ASSERT_PERCENT(r08.flechas.flecha_total_mm, 9.94364, 0.01);
-    ASSERT_PERCENT(r24.flechas.flecha_total_mm, 10.5142, 0.01);
-    ASSERT_PERCENT(r08.flechas.flecha_dano_mm, 7.96012, 0.01);
-    ASSERT_PERCENT(r24.flechas.flecha_dano_mm, 8.60696, 0.01);
-    ASSERT_PERCENT(r08.flechas.tensao_mesa_inferior_MPa, 196.1996, 0.01);
-    ASSERT_PERCENT(r24.flechas.tensao_mesa_inferior_MPa, 200.3341, 0.01);
+    ASSERT_PERCENT(r08.flechas.flecha_total_mm, 9.38167, 0.01);
+    ASSERT_PERCENT(r24.flechas.flecha_total_mm, 9.94364, 0.01);
+    ASSERT_PERCENT(r08.flechas.flecha_dano_mm, 7.32468, 0.01);
+    ASSERT_PERCENT(r24.flechas.flecha_dano_mm, 7.96012, 0.01);
+    ASSERT_PERCENT(r08.flechas.tensao_mesa_inferior_MPa, 191.8136, 0.01);
+    ASSERT_PERCENT(r24.flechas.tensao_mesa_inferior_MPa, 196.1996, 0.01);
 
     ASSERT_TRUE(r08.aprovado_global);
     ASSERT_TRUE(r24.aprovado_global);
