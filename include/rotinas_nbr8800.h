@@ -124,7 +124,9 @@ struct ResultadoRotinaE {
 
     // Verificações geométricas transversais (Stud Bolt / Mesa / Nervura)
     double s_transv_min_mm = 0.0;          // Espaçamento transversal mínimo entre eixos (4 * d)
-    double dist_borda_min_mesa_mm = 25.0;  // Distância mínima ao bordo livre da mesa (25 mm conforme NBR 8800 L.4.4.2)
+    // Distância do eixo do pino à borda da mesa: critério adotado neste trabalho (a NBR 8800 não fixa
+    // esse valor; os 25 mm de O.4.4.2 / L.4.4.2 referem-se ao cobrimento lateral de concreto).
+    double dist_borda_min_mesa_mm = 25.0;
     double bf_min_necessario_mm = 0.0;     // Largura mínima da mesa necessária: (nt - 1) * s_transv_min + 2 * dist_borda_min
     bool largura_mesa_atende = true;       // perfil.bf >= bf_min_necessario_mm
 
@@ -133,7 +135,22 @@ struct ResultadoRotinaE {
     double largura_deck_nec_mm = 0.0;      // Largura necessária na calha da fôrma para nt pinos
     bool nervura_deck_atende = true;       // Se atende na fôrma
     bool geometria_transversal_atende = true; // Consolidado transversal: largura_mesa_atende && nervura_deck_atende
+
+    // Limitações da laje com fôrma de aço incorporada (O.2.6.1 / L.2.6.1). Só valem com steel deck;
+    // sem elas a norma não se aplica à viga mista. A projeção de 40 mm (d) está em h_min_normativo_mm
+    // e o diâmetro de 19 mm (c) em diametro_mesa_atende.
+    bool forma_aplicavel = false;
+    double hF_max_forma_mm = 75.0;      // a) altura das nervuras hF <= 75 mm
+    double bF_min_forma_mm = 50.0;      // b) largura média da nervura sobre o perfil bF >= 50 mm
+    double capa_min_forma_mm = 50.0;    // e) concreto acima do topo da fôrma tc >= 50 mm
+    bool forma_hF_atende = true;
+    bool forma_bF_atende = true;
+    bool forma_capa_atende = true;
+    bool forma_limitacoes_atendem = true;
 };
+
+// Preenche as limitações de O.2.6.1 / L.2.6.1 (idênticas nas duas edições)
+void verificarLimitacoesForma(const Laje& laje, ResultadoRotinaE& res);
 
 // ----------------------------------------------------------------------------
 // Rotina F: Armadura de Costura contra Fendilhamento (As,cos)

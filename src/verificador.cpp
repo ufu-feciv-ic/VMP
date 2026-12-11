@@ -50,7 +50,7 @@ RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
     rel.fase1.MSd1_kNm = (rel.fase1.qSd1_kN_m * L_m * L_m) / 8.0;
     rel.fase1.VSd1_kN = (rel.fase1.qSd1_kN_m * L_m) / 2.0;
 
-    // L.6.3.2 a) (2024): fôrma de aço ligada ao perfil biapoiado o contém lateralmente na concretagem.
+    // L.2.3.2 a) (2024): fôrma de aço ligada ao perfil biapoiado o contém lateralmente na concretagem.
     rel.fase1.flt_dispensada = faseConstrucaoContidaPelaForma(cfg);
     rel.fase1.Lb_efetivo_mm = rel.fase1.flt_dispensada ? 0.0 : cfg.geometria.Lb_mm;
 
@@ -70,6 +70,14 @@ RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
     rel.fase1.taxa_cortante = rel.fase1.VSd1_kN / std::max(1e-3, rel.fase1.cortante_aco.VRd_kN);
     rel.fase1.aprovado_flexao = (rel.fase1.taxa_flexao <= 1.00) && !rel.fase1.flexao_aco.perfil_esbelto;
     rel.fase1.aprovado_cortante = (rel.fase1.taxa_cortante <= 1.00);
+
+    // O.2.3.2-a / L.2.3.2-a: exigência só da construção não escorada. Na escorada o perfil
+    // fica praticamente sem solicitação até a retirada do escoramento (O.1.1.2-g / L.1.1.2-g).
+    rel.fase1.verificacao_dispensada = cfg.geometria.escorada;
+    if (rel.fase1.verificacao_dispensada) {
+        rel.fase1.aprovado_flexao = true;
+        rel.fase1.aprovado_cortante = true;
+    }
 
     // ========================================================================
     // 2. CONECTORES DE CISALHAMENTO (Reutiliza Rotina E de rotinas_nbr8800)
@@ -184,118 +192,125 @@ RelatorioVigaMista verificar_viga_mista(const VigaMistaConfig& cfg) {
     // ========================================================================
     // 6. MONTAGEM DO QUADRO DE DIAGNÓSTICO CONSOLIDADO
     // ========================================================================
-    rel.itens.push_back({
-        "Flexão Fase 1 (Perfil Isolado)",
+    const bool ed2024 = (cfg.norma == NormaEdicao::NBR8800_2024);
+    const auto& k = rel.conectores;
+    const bool eh_pino = (cfg.conector.tipo != CONECTOR_PERFIL_U);
+    const bool eh_deck = (cfg.laje.tipo == LAJE_STEEL_DECK);
+    const bool deck_paralelo = eh_deck && cfg.laje.nervura_paralela;
+    const int n_linha = std::max(1, cfg.conector.nt);
+
+    // Item "valor <= máximo" (esforço x resistência ou limite superior)
+    auto item_max = [&](const char* nome, std::string descricao, double valor, double limite,
+                        const char* unidade, bool atende) {
+        rel.itens.push_back({nome, std::move(descricao), valor, limite, unidade,
+                             valor / std::max(1e-9, limite), atende, false});
+    };
+    // Item "valor >= mínimo" (limite inferior); a taxa é mínimo / valor
+    auto item_min = [&](const char* nome, std::string descricao, double valor, double minimo,
+                        const char* unidade, bool atende) {
+        // Valor nulo ou negativo (ex.: pino mais alto que a laje): taxa fixada em 10 (1000 %)
+        const double taxa = (valor > 1e-9) ? std::min(10.0, minimo / valor) : 10.0;
+        rel.itens.push_back({nome, std::move(descricao), valor, minimo, unidade, taxa, atende, true});
+    };
+    auto ref = [&](const char* r2008, const char* r2024) { return std::string(ed2024 ? r2024 : r2008); };
+
+    if (!rel.fase1.verificacao_dispensada) {
+    item_max("Fase 1: flexão do perfil",
         rel.fase1.flt_dispensada
-            ? "FLM e FLA (Rotina B); FLT dispensada: fôrma de aço ligada ao perfil (L.6.3.2 a)"
-            : "Flambagem Lateral com Torção e Flambagens Locais (Rotina B)",
-        rel.fase1.MSd1_kNm,
-        rel.fase1.flexao_aco.MRd_kNm,
-        "kN.m",
-        rel.fase1.taxa_flexao,
-        rel.fase1.aprovado_flexao
-    });
-    rel.itens.push_back({
-        "Cortante Fase 1 (Perfil Isolado)",
-        "Resistência da Alma ao Cortante (Rotina D)",
-        rel.fase1.VSd1_kN,
-        rel.fase1.cortante_aco.VRd_kN,
-        "kN",
-        rel.fase1.taxa_cortante,
-        rel.fase1.aprovado_cortante
-    });
+            ? "MSd x MRd do perfil isolado na concretagem. FLM e FLA; FLT dispensada: fôrma de aço ligada ao perfil (L.2.3.2-a)."
+            : "MSd x MRd do perfil isolado na concretagem (FLT, FLM e FLA).",
+        rel.fase1.MSd1_kNm, rel.fase1.flexao_aco.MRd_kNm, "kN·m", rel.fase1.aprovado_flexao);
+    rel.itens.back().taxa_utilizacao = rel.fase1.taxa_flexao;
+    item_max("Fase 1: cortante do perfil", "VSd x VRd do perfil isolado na concretagem.",
+        rel.fase1.VSd1_kN, rel.fase1.cortante_aco.VRd_kN, "kN", rel.fase1.aprovado_cortante);
+    rel.itens.back().taxa_utilizacao = rel.fase1.taxa_cortante;
+    }
 
-    bool conn_geom_vert_ok = rel.conectores.altura_atende && rel.conectores.cobrimento_atende && rel.conectores.diametro_mesa_atende;
-    bool conn_geom_transv_ok = rel.conectores.geometria_transversal_atende;
+    // ---- Conectores ----
+    item_min("Conectores: grau de interação η",
+        "η = n·QRd / Fhd adotado, comparado ao mínimo " + ref("ηmín de O.2.3.1.1.2.", "ηi de L.2.3.1.1.2."),
+        k.grau_interacao_eta * 100.0, k.grau_interacao_minimo * 100.0, "%", k.grau_interacao_atende);
+    item_min("Conectores: espaçamento mínimo",
+        ref("O.4.3.3", "L.4.3.4") + (eh_deck ? ": 4d com fôrma de aço incorporada." : ": 6d ao longo do vão."),
+        k.el_espacamento_mm, k.s_min_long_mm, "mm", k.el_espacamento_mm >= k.s_min_long_mm - 1e-4);
+    item_max("Conectores: espaçamento máximo",
+        ref("O.4.3.2", "L.4.3.3") + (eh_deck && !deck_paralelo
+            ? ": 8 vezes a espessura total da laje, sem passar de 915 mm."
+            : ": 8 vezes a espessura total da laje."),
+        k.el_espacamento_mm, k.s_max_long_mm, "mm", k.el_espacamento_mm <= k.s_max_long_mm + 1e-4);
+    if (eh_pino) {
+        item_min("Conectores: altura do pino",
+            eh_deck ? "h >= 4d (" + ref("O.4.1", "L.4.1") + ") e projeção >= 40 mm acima da fôrma (" + ref("O.2.6.1-d", "L.2.6.1-d") + ")."
+                    : "h >= 4d (" + ref("O.4.1", "L.4.1") + ").",
+            cfg.conector.h, k.h_min_normativo_mm, "mm", k.altura_atende);
+        item_min("Conectores: cobrimento acima do pino",
+            "Concreto acima da cabeça do pino >= 10 mm (" + ref("O.4.1", "L.4.1") + ").",
+            k.cobrimento_topo_mm, k.cobrimento_min_mm, "mm", k.cobrimento_atende);
 
-    rel.itens.push_back({
-        "Conectores - Grau de Interação",
-        "Grau de interação eta adotado vs mínimo normativo exigido",
-        rel.conectores.grau_interacao_minimo,
-        rel.conectores.grau_interacao_eta,
-        "-",
-        rel.conectores.grau_interacao_minimo / std::max(0.001, rel.conectores.grau_interacao_eta),
-        rel.conectores.grau_interacao_atende
-    });
-    rel.itens.push_back({
-        "Conectores - Espaçamento Longitudinal",
-        "Espaçamento longitudinal adotado vs limites normativos (s_min a s_max)",
-        rel.conectores.el_espacamento_mm,
-        rel.conectores.s_max_long_mm,
-        "mm",
-        rel.conectores.el_espacamento_mm / std::max(1.0, rel.conectores.s_max_long_mm),
-        rel.conectores.espacamento_atende
-    });
-    rel.itens.push_back({
-        "Conectores - Altura e Cobrimento",
-        "Altura mínima exigida e cobrimento superior da cabeça",
-        rel.conectores.h_min_normativo_mm,
-        cfg.conector.h,
-        "mm",
-        rel.conectores.h_min_normativo_mm / std::max(1.0, cfg.conector.h),
-        conn_geom_vert_ok
-    });
-    rel.itens.push_back({
-        "Conectores - Geometria Transversal",
-        (cfg.conector.tipo == CONECTOR_PERFIL_U)
-            ? "Largura da mesa do perfil vs comprimento do conector U"
-            : (cfg.laje.tipo == LAJE_STEEL_DECK && cfg.laje.nervura_paralela)
-                ? "Largura da mesa e calha da fôrma vs espaçamento transversal (st >= 4d)"
-                : "Largura da mesa do perfil vs espaçamento transversal de pinos (st >= 4d)",
-        rel.conectores.bf_min_necessario_mm,
-        cfg.perfil.bf,
-        "mm",
-        rel.conectores.bf_min_necessario_mm / std::max(1.0, cfg.perfil.bf),
-        conn_geom_transv_ok
-    });
+        // Diâmetro máximo: 19 mm com fôrma de aço; 2,5·tf quando há pino fora do eixo da alma
+        double d_max = 0.0;
+        std::string d_desc;
+        if (eh_deck) { d_max = 19.0; d_desc = "d <= 19 mm com fôrma de aço (" + ref("O.2.6.1-c", "L.2.6.1-c") + ")"; }
+        if (n_linha > 1 && (d_max <= 0.0 || k.d_max_mesa_mm < d_max)) {
+            d_max = k.d_max_mesa_mm;
+            d_desc = "d <= 2,5·tf para pinos fora do eixo da alma (" + ref("O.4.4.1", "L.4.4.1") + ")";
+        }
+        if (d_max > 0.0) {
+            item_max("Conectores: diâmetro do pino", d_desc + ".", cfg.conector.d, d_max, "mm", k.diametro_mesa_atende);
+        }
 
-    rel.itens.push_back({
-        "Flexão Fase 2 (Viga Mista)",
-        "Momento Resistente da Seção Mista (Rotina C)",
-        rel.fase2.MSd2_kNm,
-        rel.fase2.momento_misto.MRd_VM_kNm,
-        "kN.m",
-        rel.fase2.taxa_flexao,
-        rel.fase2.aprovado_flexao
-    });
-    rel.itens.push_back({
-        "Cortante Fase 2 (Viga Mista)",
-        "Força cortante resistente do perfil de aço (ELU, Rotina D)",
-        rel.fase2.VSd2_kN,
-        rel.fase2.cortante_misto.VRd_kN,
-        "kN",
-        rel.fase2.taxa_cortante,
-        rel.fase2.aprovado_cortante
-    });
+        item_min("Conectores: largura da mesa",
+            "bf >= (nt − 1)·4d + 2 × 25 mm. Espaçamento transversal 4d da norma; a distância de 25 mm "
+            "do pino à borda da mesa é critério adotado neste trabalho.",
+            cfg.perfil.bf, k.bf_min_necessario_mm, "mm", k.largura_mesa_atende);
+        if (deck_paralelo) {
+            item_min("Fôrma: largura da nervura sobre o perfil",
+                "bF >= 50 mm com um pino na seção, mais 4d por pino adicional (" + ref("O.2.6.3-c", "L.2.6.3-c") + ").",
+                k.largura_deck_disp_mm, k.largura_deck_nec_mm, "mm", k.nervura_deck_atende);
+        }
+    } else {
+        item_min("Conectores: largura da mesa", "bf >= comprimento do perfil U.",
+            cfg.perfil.bf, k.bf_min_necessario_mm, "mm", k.largura_mesa_atende);
+        if (eh_deck) {
+            rel.itens.push_back({"Conectores: tipo com fôrma de aço",
+                "Com fôrma de aço incorporada só são admitidos pinos com cabeça (" + ref("O.2.6.1-c", "L.2.6.1-c") + ").",
+                0.0, 0.0, "", 0.0, false, false});
+        }
+    }
 
-    rel.itens.push_back({
-        "ELS Tensão Mesa Inferior",
-        "Superposição elástica de tensões em serviço (Rotina 1)",
-        rel.flechas.tensao_mesa_inferior_MPa,
-        rel.flechas.limite_tensao_MPa,
-        "MPa",
-        rel.flechas.tensao_mesa_inferior_MPa / std::max(1.0, rel.flechas.limite_tensao_MPa),
-        rel.flechas.tensao_servico_atende
-    });
+    // ---- Limitações da laje com fôrma de aço incorporada (O.2.6.1 / L.2.6.1) ----
+    if (k.forma_aplicavel) {
+        item_max("Fôrma: altura das nervuras hF",
+            "hF <= 75 mm (" + ref("O.2.6.1-a", "L.2.6.1-a") + ").",
+            cfg.laje.hF_mm, k.hF_max_forma_mm, "mm", k.forma_hF_atende);
+        if (!deck_paralelo) {  // com nervuras paralelas a exigência (50 mm + 4d...) já está acima
+            item_min("Fôrma: largura média da nervura bF",
+                "bF >= 50 mm (" + ref("O.2.6.1-b", "L.2.6.1-b") + ").",
+                cfg.laje.bF_mm, k.bF_min_forma_mm, "mm", k.forma_bF_atende);
+        }
+        item_min("Fôrma: concreto acima da fôrma tc",
+            "Cobrimento de concreto acima do topo da fôrma >= 50 mm (" + ref("O.2.6.1-e", "L.2.6.1-e") + ").",
+            cfg.laje.tc_mm, k.capa_min_forma_mm, "mm", k.forma_capa_atende);
+    }
 
-    rel.itens.push_back({
-        "ELS Flecha Máxima",
-        "δmax = δ1 + δ2 + δ3 − δ0 (aspecto visual, Tabela B.1)",
-        rel.flechas.flecha_total_mm,
-        rel.flechas.limite_total_mm,
-        "mm",
-        rel.flechas.taxa_flecha_total,
-        rel.flechas.aprovado_flecha
-    });
-    rel.itens.push_back({
-        "ELS Flecha Pós-Cura",
-        "δ2 + δ3 (danos a elementos não estruturais, Tabela B.1)",
-        rel.flechas.flecha_dano_mm,
-        rel.flechas.limite_dano_mm,
-        "mm",
-        rel.flechas.taxa_flecha_dano,
-        rel.flechas.aprovado_flecha_dano
-    });
+    item_max("Fase 2: flexão da viga mista", "MSd x MRd da seção mista (momento positivo).",
+        rel.fase2.MSd2_kNm, rel.fase2.momento_misto.MRd_VM_kNm, "kN·m", rel.fase2.aprovado_flexao);
+    rel.itens.back().taxa_utilizacao = rel.fase2.taxa_flexao;
+    item_max("Fase 2: cortante", "VSd x VRd; a força cortante é resistida só pela alma do perfil.",
+        rel.fase2.VSd2_kN, rel.fase2.cortante_misto.VRd_kN, "kN", rel.fase2.aprovado_cortante);
+    rel.itens.back().taxa_utilizacao = rel.fase2.taxa_cortante;
+
+    // O.2.3.2-b / L.2.3.2-b: também exigência só da construção não escorada
+    if (!cfg.geometria.escorada) {
+        item_max("ELS: tensão na mesa inferior", "Superposição elástica das tensões das fases 1 e 2 em serviço.",
+            rel.flechas.tensao_mesa_inferior_MPa, rel.flechas.limite_tensao_MPa, "MPa", rel.flechas.tensao_servico_atende);
+    }
+    item_max("ELS: flecha máxima δmáx", "δmáx = δ1 + δ2 + δ3 − δ0 (aspecto visual, Tabela B.1).",
+        rel.flechas.flecha_total_mm, rel.flechas.limite_total_mm, "mm", rel.flechas.aprovado_flecha);
+    rel.itens.back().taxa_utilizacao = rel.flechas.taxa_flecha_total;
+    item_max("ELS: flecha após a cura δ2+δ3", "δ2 + δ3 (danos a elementos não estruturais, Tabela B.1).",
+        rel.flechas.flecha_dano_mm, rel.flechas.limite_dano_mm, "mm", rel.flechas.aprovado_flecha_dano);
+    rel.itens.back().taxa_utilizacao = rel.flechas.taxa_flecha_dano;
 
     for (const auto& item : rel.itens) {
         if (!item.aprovado) {

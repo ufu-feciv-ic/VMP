@@ -146,10 +146,13 @@ std::vector<LinhaVerif> linhas_verificacao(const RelatorioVigaMista& r, const Vi
     return v;
 }
 
-// Itens do quadro do verificador que não aparecem nas linhas acima (ex.: geometria transversal)
+// Itens do quadro do verificador que não aparecem nas linhas acima (largura da mesa, limitações da fôrma)
 void avisar_itens_fora_da_tabela(std::ostream& out, const RelatorioVigaMista& r, const char* rotulo) {
     for (const auto& it : r.itens) {
-        if (!it.aprovado && it.item.find("Geometria Transversal") != std::string::npos) {
+        const bool fora = it.item.rfind("Fôrma:", 0) == 0
+            || it.item.rfind("Conectores: largura", 0) == 0
+            || it.item.rfind("Conectores: tipo", 0) == 0;
+        if (!it.aprovado && fora) {
             out << "\n> Atenção (" << rotulo << "): o item \"" << it.item << "\" não atende.\n";
         }
     }

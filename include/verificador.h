@@ -18,6 +18,9 @@ struct ItemDiagnostico {
     std::string unidade;
     double taxa_utilizacao = 0.0;
     bool aprovado = true;
+    // Sentido do limite. false: solicitante <= resistente (esforço x resistência, valor <= máximo).
+    // true: o valor (campo solicitante) deve ser >= o mínimo (campo resistente); a taxa é mínimo/valor.
+    bool limite_minimo = false;
 };
 
 // Resultados consolidados da Fase 1 (Perfil Isolado) usando ResultadoMomentoResistentePerfil e ResultadoCortanteResistentePerfil
@@ -36,13 +39,18 @@ struct ResultadoFase1VM {
     double Lb_efetivo_mm = 0.0;
     bool flt_dispensada = false;
 
+    // Construção escorada: o perfil isolado não é verificado na concretagem
+    // (O.2.3.2-a / L.2.3.2-a valem só para construção não escorada). Os valores
+    // continuam calculados, mas não entram no quadro de verificações.
+    bool verificacao_dispensada = false;
+
     double taxa_flexao = 0.0;
     double taxa_cortante = 0.0;
     bool aprovado_flexao = true;
     bool aprovado_cortante = true;
 };
 
-// NBR 8800:2024, L.6.3.2 a): na construção não escorada, o perfil simplesmente apoiado que suporta
+// NBR 8800:2024, L.2.3.2 a): na construção não escorada, o perfil simplesmente apoiado que suporta
 // fôrma de aço de laje mista, devidamente ligada a ele, pode ser considerado contido lateralmente
 // antes de o concreto atingir 0,75 fck. Dispensa apenas a FLT; FLM, FLA e cortante continuam.
 // A NBR 8800:2008 (O.2.3.2) não traz essa permissão: lá vale o Lb informado.

@@ -15,6 +15,8 @@
 #include <string>
 #include <algorithm>
 #include <cmath>
+#include <clocale>
+#include <cstdio>
 
 // ============================================================================
 // SISTEMA DE TIPOGRAFIA DE ALTA DEFINIÇÃO (SEGOE UI / VETORIAL)
@@ -215,12 +217,74 @@ void aplicar_tema_ui(bool escuro) {
 }
 
 // ============================================================================
-// DESENHO GRÁFICO 2D DA SEÇÃO MISTA DE AÇO E CONCRETO (RAYLIB)
+// UTILITÁRIOS DE TEXTO
 // ============================================================================
+// Formata com printf (respeita o separador decimal do locale ativo).
+template <typename... Args>
+static std::string fmt(const char* formato, Args... args) {
+    char buf[512];
+    std::snprintf(buf, sizeof(buf), formato, args...);
+    return std::string(buf);
+}
+
+// Valor com unidade e casas decimais conforme a grandeza
+static std::string valor_com_unidade(double v, const std::string& unidade) {
+    if (unidade.empty()) return "—";
+    const int casas = (unidade == "kN·m" || unidade == "kN") ? 2 : 1;
+    return fmt("%.*f %s", casas, v, unidade.c_str());
+}
+
+// Nome sem espaços, para comparar "W 460 x 52,0" com "W460x52,0"
+static std::string sem_espacos(const std::string& s) {
+    std::string r;
+    for (char c : s) if (c != ' ') r += c;
+    return r;
+}
+
+// Índice do perfil de catálogo com o mesmo nome (ignorando espaços e o sufixo "(H)"); -1 se não houver
+static int indice_perfil_catalogo(const std::string& nome) {
+    const auto& lista = obter_catalogo_perfis_completo();
+    const std::string alvo = sem_espacos(nome);
+    for (int i = 0; i < (int)lista.size(); ++i) {
+        std::string n = sem_espacos(lista[i].nome);
+        const auto p = n.find('(');
+        if (p != std::string::npos) n = n.substr(0, p);
+        if (n == alvo) return i;
+    }
+    return -1;
+}
+
+// Índice da fôrma de catálogo idêntica à geometria atual da laje; -1 se foi alterada (personalizada)
+static int indice_deck_catalogo(const Laje& laje) {
+    const auto& lista = obter_catalogo_steel_deck();
+    auto igual = [](double a, double b) { return std::fabs(a - b) < 0.05; };
+    for (int i = 0; i < (int)lista.size(); ++i) {
+        const auto& d = lista[i];
+        if (igual(laje.hF_mm, d.hF_mm) && igual(laje.eF_mm, d.passo_eF_mm) && igual(laje.bF_mm, d.bF_medio_mm)
+            && igual(laje.tf_deck_mm, d.espessura_mm) && igual(laje.tc_mm, d.h_total_mm - d.hF_mm)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static std::string nome_deck(const InfoSteelDeckMetform& d) {
+    return fmt("%s  (h = %.0f mm, t = %.2f mm)", d.chave, d.h_total_mm, d.espessura_mm);
+}
+
+// ============================================================================
+// DESENHO 2D DA SEÇÃO MISTA (RAYLIB)
+// ============================================================================
+static void desenhar_tracejado(float x0, float x1, float y, float esp, Color cor) {
+    for (float x = x0; x < x1; x += 14.0f) {
+        DrawLineEx(Vector2{ x, y }, Vector2{ std::min(x + 8.0f, x1), y }, esp, cor);
+    }
+}
+
 void desenhar_secao_viga_mista(
     const VigaMistaConfig& cfg,
     const RelatorioVigaMista& rel,
-    int centro_x,
+    float canvas_x,
     float canvas_topo_y,
     float canvas_base_y,
     float canvas_largura,
@@ -237,321 +301,222 @@ void desenhar_secao_viga_mista(
     Color corFormaAco   = tema_escuro ? GetColor(0x50E3C2FF) : GetColor(0x0F766EFF);
     Color corStud       = tema_escuro ? GetColor(0xF5A623FF) : GetColor(0xD97706FF);
     Color corStudCabeca = tema_escuro ? GetColor(0xD08010FF) : GetColor(0xB45309FF);
-    Color corEixo       = tema_escuro ? Fade(RED, 0.25f) : Fade(DARKBLUE, 0.22f);
+    Color corLN         = tema_escuro ? GetColor(0xF87171FF) : GetColor(0xDC2626FF);
+    Color corComprimido = Fade(corLN, tema_escuro ? 0.28f : 0.22f);
 
-    float painel_dir_x_inicio = (float)centro_x - canvas_largura / 2.0f;
-    float painel_dir_x_fim    = (float)centro_x + canvas_largura / 2.0f;
+    const float area_x0 = canvas_x + 12.0f;
+    const float area_x1 = canvas_x + canvas_largura - 12.0f;
+    const float centro_x = (area_x0 + area_x1) * 0.5f;
 
-    float y_min_desenho = canvas_topo_y + 38.0f + 32.0f;
-    float y_max_desenho = canvas_base_y - 36.0f;
-    float h_disp_h = y_max_desenho - y_min_desenho;
-    if (h_disp_h < 120.0f) h_disp_h = 120.0f;
+    const float y_min_desenho = canvas_topo_y + 38.0f + 40.0f;
+    const float y_max_desenho = canvas_base_y - 40.0f;
+    float h_disp = std::max(120.0f, y_max_desenho - y_min_desenho);
 
-    float hF_real = (cfg.laje.tipo == LAJE_STEEL_DECK) ? (float)cfg.laje.hF_mm : 0.0f;
-    float tc_real = (float)cfg.laje.tc_mm;
+    const bool eh_deck = (cfg.laje.tipo == LAJE_STEEL_DECK);
+    const float hF_real = eh_deck ? (float)cfg.laje.hF_mm : 0.0f;
+    const float tc_real = (float)cfg.laje.tc_mm;
     float H_fisica = (float)p.d + hF_real + tc_real;
     if (H_fisica <= 0.0f) H_fisica = 500.0f;
 
-    float max_w_livre = canvas_largura - 240.0f;
-    if (max_w_livre < 160.0f) max_w_livre = 160.0f;
+    const float max_w_livre = std::max(160.0f, (area_x1 - area_x0) - 240.0f);
 
     float W_fisica = (float)rel.fase2.bef_mm;
     if (W_fisica <= 0.0f) W_fisica = 1500.0f;
-
     float W_visual_fisica = std::min(W_fisica, (float)p.d * 3.8f);
-    if (W_visual_fisica < (float)p.bf * 2.4f) W_visual_fisica = (float)p.bf * 2.4f;
+    if (W_visual_fisica < (float)p.bf * 2.4f) W_visual_fisica = std::min(W_fisica, (float)p.bf * 2.4f);
 
-    float escala_h = h_disp_h / H_fisica;
-    float escala_w = max_w_livre / W_visual_fisica;
-    float escala = std::min(escala_h, escala_w);
-    if (escala > 0.40f) escala = 0.40f;
-    if (escala < 0.16f) escala = 0.16f;
+    float escala = std::min(h_disp / H_fisica, max_w_livre / W_visual_fisica);
+    escala = std::clamp(escala, 0.12f, 0.40f);
 
-    float d = (float)p.d * escala;
-    float bf = (float)p.bf * escala;
-    float tf = std::max(7.0f, (float)p.tf * escala);
-    float tw = std::max(4.5f, (float)p.tw * escala);
-    float tc = tc_real * escala;
-    float hF = hF_real * escala;
-    float passo = (cfg.laje.eF_mm > 0.0) ? (float)cfg.laje.eF_mm * escala : bf * 1.30f;
-    if (passo < 35.0f) passo = 35.0f;
-    float bF = (cfg.laje.bF_mm > 0.0) ? (float)cfg.laje.bF_mm * escala : passo * 0.55f;
-    if (bF > passo * 0.80f) bF = passo * 0.80f;
-    if (bF < 15.0f) bF = 15.0f;
+    const float d  = (float)p.d * escala;
+    const float bf = (float)p.bf * escala;
+    const float tf = std::max(4.0f, (float)p.tf * escala);
+    const float tw = std::max(3.0f, (float)p.tw * escala);
+    const float tc = tc_real * escala;
+    const float hF = hF_real * escala;
 
-    float w_rampa = std::min(hF * 0.45f, (passo - bF) * 0.40f);
-    if (w_rampa < 4.0f) w_rampa = 4.0f;
-    float w_fundo = bF - w_rampa;
-    if (w_fundo < 12.0f) w_fundo = 12.0f;
-    float half_fundo = w_fundo * 0.5f;
+    const float largura_laje = W_visual_fisica * escala;
+    const float x_esq_laje = centro_x - largura_laje / 2.0f;
+    const float x_dir_laje = x_esq_laje + largura_laje;
 
-    float largura_laje = W_visual_fisica * escala;
-    float x_esq_laje = (float)centro_x - largura_laje / 2.0f;
-    float x_dir_laje = x_esq_laje + largura_laje;
+    const float altura_desenho = d + hF + tc;
+    const float y_topo_laje = y_min_desenho + (h_disp - altura_desenho) / 2.0f;
+    const float y_crista_deck = y_topo_laje + tc;
+    const float y_topo_aco = y_crista_deck + hF;
+    const float y_base_aco = y_topo_aco + d;
+    const float x_esq_mesa = centro_x - bf / 2.0f;
+    const float h_alma = d - 2.0f * tf;
 
-    float altura_desenho = d + hF + tc;
-    float y_topo_laje = y_min_desenho + (h_disp_h - altura_desenho) / 2.0f;
-    float y_crista_deck = y_topo_laje + tc;
-    float y_topo_aco = y_crista_deck + hF;
-    float y_base_aco = y_topo_aco + d;
-    float x_esq_mesa = (float)centro_x - bf / 2.0f;
-
-    // 1. Eixos baricêntricos discretos
-    float y_cg_perfil = y_base_aco - d / 2.0f;
-    DrawLine((int)(centro_x - bf / 2.0f - 80.0f), (int)y_cg_perfil, (int)(centro_x + bf / 2.0f + 80.0f), (int)y_cg_perfil, corEixo);
-    DrawLine(centro_x, (int)(y_topo_laje - 12.0f), centro_x, (int)(y_base_aco + 12.0f), Fade(DARKGREEN, 0.25f));
-
-    // 2. Desenho do Perfil I de Aço
+    // 1. Perfil I
     DrawRectangle((int)x_esq_mesa, (int)y_topo_aco, (int)bf, (int)tf, corAco);
-    float h_alma = d - 2.0f * tf;
-    DrawRectangle((int)((float)centro_x - tw / 2.0f), (int)(y_topo_aco + tf), (int)tw, (int)h_alma, corAco);
+    DrawRectangle((int)(centro_x - tw / 2.0f), (int)(y_topo_aco + tf), (int)tw, (int)h_alma, corAco);
     DrawRectangle((int)x_esq_mesa, (int)(y_base_aco - tf), (int)bf, (int)tf, corAco);
-
     DrawRectangleLines((int)x_esq_mesa, (int)y_topo_aco, (int)bf, (int)tf, corBordaAco);
-    DrawRectangleLines((int)((float)centro_x - tw / 2.0f), (int)(y_topo_aco + tf), (int)tw, (int)h_alma, corBordaAco);
+    DrawRectangleLines((int)(centro_x - tw / 2.0f), (int)(y_topo_aco + tf), (int)tw, (int)h_alma, corBordaAco);
     DrawRectangleLines((int)x_esq_mesa, (int)(y_base_aco - tf), (int)bf, (int)tf, corBordaAco);
 
-    // 3. Desenho da Laje de Concreto & Steel Deck
-    if (cfg.laje.tipo == LAJE_MACICA || hF <= 0.0f) {
+    // 2. Laje
+    if (!eh_deck || hF <= 0.0f) {
         DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)tc, corConcreto);
         DrawRectangleLines((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)tc, corBordaConc);
-
-        float w_badge_m = medir_largura_texto(font, "Laje Maciça", 16.0f);
-        Color corBadgeConcBg = tema_escuro ? Fade(DARKGREEN, 0.80f) : GetColor(0x15803DFF);
-        DrawRectangle((int)x_esq_laje + 10, (int)y_topo_laje + 8, (int)w_badge_m + 16, 22, corBadgeConcBg);
-        desenhar_texto_nitido(font, "Laje Maciça", x_esq_laje + 18.0f, y_topo_laje + 11.0f, 16.0f, WHITE);
-    }
-    else if (!cfg.laje.nervura_paralela) {
-        float h_total_laje = tc + hF;
-        DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)h_total_laje, corConcreto);
-
+    } else if (!cfg.laje.nervura_paralela) {
+        // Nervuras perpendiculares: o corte mostra a capa e, abaixo, a nervura (concreto desprezado no cálculo)
+        DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)tc, corConcreto);
+        DrawRectangle((int)x_esq_laje, (int)y_crista_deck, (int)largura_laje, (int)hF, Fade(corConcreto, 0.40f));
         DrawLineEx(Vector2{ x_esq_laje, y_topo_aco }, Vector2{ x_dir_laje, y_topo_aco }, 3.0f, corFormaAco);
-
-        for (float x = x_esq_laje; x < x_dir_laje; x += 14.0f) {
-            float x_fim = std::min(x + 8.0f, x_dir_laje);
-            DrawLineEx(Vector2{ x, y_crista_deck }, Vector2{ x_fim, y_crista_deck }, 1.2f, Fade(corFormaAco, 0.45f));
-        }
-
+        desenhar_tracejado(x_esq_laje, x_dir_laje, y_crista_deck, 1.2f, Fade(corFormaAco, 0.55f));
         DrawLineEx(Vector2{ x_esq_laje, y_topo_laje }, Vector2{ x_dir_laje, y_topo_laje }, 1.8f, corBordaConc);
         DrawLineEx(Vector2{ x_esq_laje, y_topo_laje }, Vector2{ x_esq_laje, y_topo_aco }, 1.8f, corBordaConc);
         DrawLineEx(Vector2{ x_dir_laje, y_topo_laje }, Vector2{ x_dir_laje, y_topo_aco }, 1.8f, corBordaConc);
+    } else {
+        // Nervuras paralelas: perfil trapezoidal da fôrma, com uma nervura centrada sobre a mesa
+        float passo = (cfg.laje.eF_mm > 0.0) ? (float)cfg.laje.eF_mm * escala : bf * 1.30f;
+        passo = std::max(passo, 35.0f);
+        float bF = (cfg.laje.bF_mm > 0.0) ? (float)cfg.laje.bF_mm * escala : passo * 0.55f;
+        bF = std::clamp(bF, 15.0f, passo * 0.80f);
+        const float w_rampa = std::max(4.0f, std::min(hF * 0.45f, (passo - bF) * 0.40f));
+        const float half_fundo = std::max(12.0f, bF - w_rampa) * 0.5f;
 
-        float w_badge_p = medir_largura_texto(font, "Steel Deck: Nervuras Transversais (Perpendiculares)", 16.0f);
-        Color corBadgeDeckBg = tema_escuro ? GetColor(0x0E5A52FF) : GetColor(0xCCFBF1FF);
-        Color corBadgeDeckTxt= tema_escuro ? corFormaAco : GetColor(0x0F766EFF);
-        DrawRectangle((int)x_esq_laje + 10, (int)y_topo_laje + 8, (int)w_badge_p + 16, 22, corBadgeDeckBg);
-        if (!tema_escuro) {
-            DrawRectangleLines((int)x_esq_laje + 10, (int)y_topo_laje + 8, (int)w_badge_p + 16, 22, GetColor(0x14B8A6FF));
-        }
-        desenhar_texto_nitido(font, "Steel Deck: Nervuras Transversais (Perpendiculares)", x_esq_laje + 18.0f, y_topo_laje + 11.0f, 16.0f, corBadgeDeckTxt);
-    }
-    else {
-        auto avaliar_y_chapa_paralela = [&](float x) -> float {
-            float dx = x - (float)centro_x;
-            float u = fmodf(dx + passo * 0.5f, passo);
+        auto y_chapa = [&](float x) -> float {
+            float u = fmodf(x - centro_x + passo * 0.5f, passo);
             if (u < 0.0f) u += passo;
-            u -= passo * 0.5f;
-            float abs_u = fabsf(u);
-
-            if (abs_u <= half_fundo) {
-                return y_topo_aco;
-            } else if (abs_u <= half_fundo + w_rampa) {
-                float t = (abs_u - half_fundo) / w_rampa;
-                return y_topo_aco - t * hF;
-            } else {
-                return y_crista_deck;
-            }
+            const float abs_u = fabsf(u - passo * 0.5f);
+            if (abs_u <= half_fundo) return y_topo_aco;
+            if (abs_u <= half_fundo + w_rampa) return y_topo_aco - (abs_u - half_fundo) / w_rampa * hF;
+            return y_crista_deck;
         };
-
-        float dx_step = 1.5f;
-        float x_curr = x_esq_laje;
-        float y_curr = avaliar_y_chapa_paralela(x_curr);
-
-        while (x_curr < x_dir_laje) {
-            float x_next = std::min(x_curr + dx_step, x_dir_laje);
-            float y_next = avaliar_y_chapa_paralela(x_next);
-
-            Vector2 p1 = { x_curr, y_topo_laje };
-            Vector2 p2 = { x_next, y_topo_laje };
-            Vector2 p3 = { x_next, y_next };
-            Vector2 p4 = { x_curr, y_curr };
-
-            DrawTriangle(p1, p4, p2, corConcreto);
-            DrawTriangle(p2, p4, p3, corConcreto);
-
-            DrawLineEx(Vector2{ x_curr, y_curr }, Vector2{ x_next, y_next }, 2.5f, corFormaAco);
-
-            x_curr = x_next;
-            y_curr = y_next;
+        for (float x = x_esq_laje; x < x_dir_laje; x += 1.5f) {
+            const float xn = std::min(x + 1.5f, x_dir_laje);
+            const float y0 = y_chapa(x), y1 = y_chapa(xn);
+            DrawTriangle(Vector2{ x, y_topo_laje }, Vector2{ x, y0 }, Vector2{ xn, y_topo_laje }, corConcreto);
+            DrawTriangle(Vector2{ xn, y_topo_laje }, Vector2{ x, y0 }, Vector2{ xn, y1 }, corConcreto);
+            DrawLineEx(Vector2{ x, y0 }, Vector2{ xn, y1 }, 2.5f, corFormaAco);
         }
-
-        float y_borda_esq = avaliar_y_chapa_paralela(x_esq_laje);
-        float y_borda_dir = avaliar_y_chapa_paralela(x_dir_laje);
-
         DrawLineEx(Vector2{ x_esq_laje, y_topo_laje }, Vector2{ x_dir_laje, y_topo_laje }, 1.8f, corBordaConc);
-        DrawLineEx(Vector2{ x_esq_laje, y_topo_laje }, Vector2{ x_esq_laje, y_borda_esq }, 1.8f, corBordaConc);
-        DrawLineEx(Vector2{ x_dir_laje, y_topo_laje }, Vector2{ x_dir_laje, y_borda_dir }, 1.8f, corBordaConc);
-
-        float w_badge_par = medir_largura_texto(font, "Steel Deck: Nervuras Longitudinais (Paralelas)", 16.0f);
-        Color corBadgeDeckBg = tema_escuro ? GetColor(0x0E5A52FF) : GetColor(0xCCFBF1FF);
-        Color corBadgeDeckTxt= tema_escuro ? corFormaAco : GetColor(0x0F766EFF);
-        DrawRectangle((int)x_esq_laje + 10, (int)y_topo_laje + 8, (int)w_badge_par + 16, 22, corBadgeDeckBg);
-        if (!tema_escuro) {
-            DrawRectangleLines((int)x_esq_laje + 10, (int)y_topo_laje + 8, (int)w_badge_par + 16, 22, GetColor(0x14B8A6FF));
-        }
-        desenhar_texto_nitido(font, "Steel Deck: Nervuras Longitudinais (Paralelas)", x_esq_laje + 18.0f, y_topo_laje + 11.0f, 16.0f, corBadgeDeckTxt);
+        DrawLineEx(Vector2{ x_esq_laje, y_topo_laje }, Vector2{ x_esq_laje, y_chapa(x_esq_laje) }, 1.8f, corBordaConc);
+        DrawLineEx(Vector2{ x_dir_laje, y_topo_laje }, Vector2{ x_dir_laje, y_chapa(x_dir_laje) }, 1.8f, corBordaConc);
     }
-
-    // 4. Conectores Stud Bolt
-    float h_stud = (float)cfg.conector.h * escala;
-    float d_stud = (float)cfg.conector.d * escala;
-    if (d_stud < 4.0f) d_stud = 4.0f;
-    if (h_stud < 10.0f) h_stud = 10.0f;
-
-    int n_pinos = std::max(1, cfg.conector.nt);
-    float st_escala = (float)rel.conectores.s_transv_min_mm * escala;
-    if (st_escala < d_stud * 1.5f && n_pinos > 1) st_escala = d_stud * 1.5f;
-
-    float espacamento_transv = (n_pinos > 1) ? st_escala : 0.0f;
-    float x_inicio_pinos = (float)centro_x - (n_pinos - 1) * espacamento_transv / 2.0f;
-
-    Color corStudAtual = rel.conectores.geometria_transversal_atende ? corStud : GetColor(0xEF4444FF);
-    Color corStudCabecaAtual = rel.conectores.geometria_transversal_atende ? corStudCabeca : GetColor(0xDC2626FF);
-
-    for (int i = 0; i < n_pinos; ++i) {
-        float px = x_inicio_pinos + i * espacamento_transv;
-        DrawRectangle((int)(px - d_stud / 2.0f), (int)(y_topo_aco - h_stud), (int)d_stud, (int)h_stud, corStudAtual);
-        DrawRectangleLines((int)(px - d_stud / 2.0f), (int)(y_topo_aco - h_stud), (int)d_stud, (int)h_stud, DARKGRAY);
-        float d_cabeca = d_stud * 1.6f;
-        float h_cabeca = d_stud * 0.5f;
-        DrawRectangle((int)(px - d_cabeca / 2.0f), (int)(y_topo_aco - h_stud - h_cabeca), (int)d_cabeca, (int)h_cabeca, corStudCabecaAtual);
-        DrawRectangleLines((int)(px - d_cabeca / 2.0f), (int)(y_topo_aco - h_stud - h_cabeca), (int)d_cabeca, (int)h_cabeca, BLACK);
-    }
-
-    if (!rel.conectores.geometria_transversal_atende) {
-        const char* msg_alerta = (!rel.conectores.largura_mesa_atende)
-            ? "MESA INSUFICIENTE P/ PINOS"
-            : "COLISAO COM FORMA DECK";
-        float w_alerta = medir_largura_texto(font, msg_alerta, 14.0f);
-        DrawRectangle((int)((float)centro_x - w_alerta / 2.0f - 6.0f), (int)(y_topo_aco - h_stud - 24.0f), (int)w_alerta + 12, 18, GetColor(0xDC2626EE));
-        desenhar_texto_nitido(font, msg_alerta, (float)centro_x - w_alerta / 2.0f, y_topo_aco - h_stud - 22.0f, 14.0f, WHITE);
-    }
-
-    // 5. Linha Neutra Plástica (LNP) e Bloco de Compressão (usando ResultadoMomentoPositivoVM de rotinas_nbr8800)
+    // 3. Regiões comprimidas e linhas neutras
     const auto& mom = rel.fase2.momento_misto;
-    if (mom.lnp_na_laje && mom.a_linha_neutra_mm > 0.0) {
-        float a_comp = (float)mom.a_linha_neutra_mm * escala;
-        if (a_comp > tc) a_comp = tc;
-        DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)a_comp, Fade(RED, 0.25f));
-        DrawLineEx(Vector2{ x_esq_laje - 18.0f, y_topo_laje + a_comp }, Vector2{ x_dir_laje + 18.0f, y_topo_laje + a_comp }, 1.5f, RED);
+    const float x_linha_esq = x_esq_laje - 14.0f;
+    const float x_linha_dir = x_dir_laje + 14.0f;
+    auto rotulo_linha = [&](const std::string& txt, float y) {
+        desenhar_texto_nitido(font, txt.c_str(), x_linha_dir + 4.0f, y - 8.0f, 16.0f, corLN);
+    };
 
-        std::string txt_lnp = TextFormat("LNP (Laje): a = %.1f mm", mom.a_linha_neutra_mm);
-        float w_b_lnp = medir_largura_texto(font, txt_lnp.c_str(), 16.0f);
-        float x_badge_lnp = x_dir_laje + 8.0f;
-        float x_max_badge = painel_dir_x_fim - w_b_lnp - 14.0f;
-        if (x_badge_lnp > x_max_badge) x_badge_lnp = x_max_badge;
-
-        DrawRectangle((int)x_badge_lnp, (int)(y_topo_laje + a_comp - 11), (int)w_b_lnp + 14, 22, GetColor(0xDC2626FF));
-        desenhar_texto_nitido(font, txt_lnp.c_str(), x_badge_lnp + 7.0f, y_topo_laje + a_comp - 8.0f, 16.0f, WHITE);
-    } else if (!mom.lnp_na_laje) {
-        DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)tc, Fade(RED, 0.25f));
-
-        if (mom.y_lnp_mm <= cfg.perfil.tf) {
-            float ratio = (float)(mom.y_lnp_mm / std::max(0.1, cfg.perfil.tf));
-            float y_lnp_mesa = y_topo_aco + ratio * tf;
-
-            DrawRectangle((int)x_esq_mesa, (int)y_topo_aco, (int)bf, (int)(ratio * tf), Fade(RED, 0.38f));
-            DrawLineEx(Vector2{ x_esq_mesa - 18.0f, y_lnp_mesa }, Vector2{ x_esq_mesa + bf + 18.0f, y_lnp_mesa }, 1.8f, RED);
-
-            std::string txt_lnp = TextFormat("LNP (Mesa): yp = %.1f mm (tf = %.1f mm)", mom.y_lnp_mm, cfg.perfil.tf);
-            float w_b_lnp = medir_largura_texto(font, txt_lnp.c_str(), 16.0f);
-            float x_badge_lnp = x_esq_mesa + bf + 8.0f;
-            float x_max_badge = painel_dir_x_fim - w_b_lnp - 14.0f;
-            if (x_badge_lnp > x_max_badge) x_badge_lnp = x_max_badge;
-
-            DrawRectangle((int)x_badge_lnp, (int)(y_lnp_mesa - 11), (int)w_b_lnp + 14, 22, GetColor(0xDC2626FF));
-            desenhar_texto_nitido(font, txt_lnp.c_str(), x_badge_lnp + 7.0f, y_lnp_mesa - 8.0f, 16.0f, WHITE);
-        } else {
-            float h_wc_real = (float)(mom.y_lnp_mm - cfg.perfil.tf);
-            float h_alma_total_real = (float)(cfg.perfil.d - 2.0 * cfg.perfil.tf);
-            float ratio_alma = (h_alma_total_real > 0.1f) ? (h_wc_real / h_alma_total_real) : 0.0f;
-            float y_lnp_alma = y_topo_aco + tf + ratio_alma * h_alma;
-
-            DrawRectangle((int)x_esq_mesa, (int)y_topo_aco, (int)bf, (int)tf, Fade(RED, 0.38f));
-            DrawRectangle((int)((float)centro_x - tw / 2.0f), (int)(y_topo_aco + tf), (int)tw, (int)(ratio_alma * h_alma), Fade(RED, 0.45f));
-            DrawLineEx(Vector2{ (float)centro_x - bf * 0.45f, y_lnp_alma }, Vector2{ (float)centro_x + bf * 0.45f, y_lnp_alma }, 1.8f, RED);
-
-            std::string txt_lnp = TextFormat("LNP (Alma): yp = %.1f mm (tf = %.1f mm)", mom.y_lnp_mm, cfg.perfil.tf);
-            float w_b_lnp = medir_largura_texto(font, txt_lnp.c_str(), 16.0f);
-            float x_badge_lnp = (float)centro_x + tw / 2.0f + 10.0f;
-            float x_max_badge = painel_dir_x_fim - w_b_lnp - 14.0f;
-            if (x_badge_lnp > x_max_badge) x_badge_lnp = x_max_badge;
-
-            DrawRectangle((int)x_badge_lnp, (int)(y_lnp_alma - 11), (int)w_b_lnp + 14, 22, GetColor(0xDC2626FF));
-            desenhar_texto_nitido(font, txt_lnp.c_str(), x_badge_lnp + 7.0f, y_lnp_alma - 8.0f, 16.0f, WHITE);
+    // Alma semicompacta: MRd por análise elástica, sem linha neutra plástica a desenhar
+    if (!mom.secao_compacta) {
+    } else if (mom.lnp_na_laje) {
+        const float a = std::min(tc, (float)mom.a_linha_neutra_mm * escala);
+        DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)a, corComprimido);
+        DrawLineEx(Vector2{ x_linha_esq, y_topo_laje + a }, Vector2{ x_linha_dir, y_topo_laje + a }, 1.8f, corLN);
+        rotulo_linha(fmt("a = %.1f mm", mom.a_linha_neutra_mm), y_topo_laje + a);
+    } else {
+        // Laje: bloco de altura a (interação parcial) ou capa inteira (LNP no perfil, interação completa)
+        const bool parcial = (mom.a_linha_neutra_mm < cfg.laje.tc_mm - 0.05);
+        const float a = std::min(tc, (float)mom.a_linha_neutra_mm * escala);
+        DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)a, corComprimido);
+        if (parcial) {
+            DrawLineEx(Vector2{ x_linha_esq, y_topo_laje + a }, Vector2{ x_linha_dir, y_topo_laje + a }, 1.8f, corLN);
+            rotulo_linha(fmt("a = %.1f mm", mom.a_linha_neutra_mm), y_topo_laje + a);
         }
+
+        // Perfil: parte comprimida acima de yp
+        const float yp_real = (float)mom.y_lnp_mm;
+        float y_lnp;
+        if (yp_real <= (float)p.tf) {
+            const float r = yp_real / std::max(0.1f, (float)p.tf);
+            y_lnp = y_topo_aco + r * tf;
+            DrawRectangle((int)x_esq_mesa, (int)y_topo_aco, (int)bf, (int)std::max(1.0f, r * tf), corComprimido);
+        } else {
+            const float h_alma_real = (float)(p.d - 2.0 * p.tf);
+            const float r = (h_alma_real > 0.1f) ? (yp_real - (float)p.tf) / h_alma_real : 0.0f;
+            y_lnp = y_topo_aco + tf + r * h_alma;
+            DrawRectangle((int)x_esq_mesa, (int)y_topo_aco, (int)bf, (int)tf, corComprimido);
+            DrawRectangle((int)(centro_x - tw / 2.0f), (int)(y_topo_aco + tf), (int)tw, (int)(r * h_alma), corComprimido);
+        }
+        DrawLineEx(Vector2{ x_linha_esq, y_lnp }, Vector2{ x_linha_dir, y_lnp }, 1.8f, corLN);
+        rotulo_linha(fmt("yp = %.1f mm", mom.y_lnp_mm), y_lnp);
     }
 
-    // 6. Legendas
-    std::string txt_laje = "Laje: beff = " + std::to_string((int)rel.fase2.bef_mm) + " mm  |  tc = " + std::to_string((int)cfg.laje.tc_mm) + " mm";
-    if (cfg.laje.tipo == LAJE_STEEL_DECK) {
-        txt_laje = "Laje Mista: beff = " + std::to_string((int)rel.fase2.bef_mm) + " mm  |  Capa tc = " + std::to_string((int)cfg.laje.tc_mm) + " mm  |  Fôrma hF = " + std::to_string((int)cfg.laje.hF_mm) + " mm";
+    // 4. Conectores (pino com cabeça)
+    const float h_stud = std::max(10.0f, (float)cfg.conector.h * escala);
+    const float d_stud = std::max(4.0f, (float)cfg.conector.d * escala);
+    const int n_pinos = std::max(1, cfg.conector.nt);
+    float st = (float)rel.conectores.s_transv_min_mm * escala;
+    if (st < d_stud * 1.5f && n_pinos > 1) st = d_stud * 1.5f;
+    const float esp_transv = (n_pinos > 1) ? st : 0.0f;
+    const float x_ini_pinos = centro_x - (n_pinos - 1) * esp_transv / 2.0f;
+    const bool geom_ok = rel.conectores.geometria_transversal_atende;
+    const Color cStud = geom_ok ? corStud : GetColor(0xEF4444FF);
+    const Color cCabeca = geom_ok ? corStudCabeca : GetColor(0xDC2626FF);
+    for (int i = 0; i < n_pinos; ++i) {
+        const float px = x_ini_pinos + i * esp_transv;
+        DrawRectangle((int)(px - d_stud / 2.0f), (int)(y_topo_aco - h_stud), (int)d_stud, (int)h_stud, cStud);
+        const float d_cab = d_stud * 1.6f, h_cab = d_stud * 0.5f;
+        DrawRectangle((int)(px - d_cab / 2.0f), (int)(y_topo_aco - h_stud - h_cab), (int)d_cab, (int)h_cab, cCabeca);
     }
-    float w_txt_laje = medir_largura_texto(font, txt_laje.c_str(), 16.0f);
-    float x_txt_laje = x_esq_laje;
-    if (x_txt_laje < painel_dir_x_inicio + 12.0f) x_txt_laje = painel_dir_x_inicio + 12.0f;
-    if (x_txt_laje + w_txt_laje + 16.0f > painel_dir_x_fim - 12.0f) {
-        x_txt_laje = painel_dir_x_fim - w_txt_laje - 24.0f;
+    if (!geom_ok) {
+        const char* msg = (!rel.conectores.largura_mesa_atende) ? "Mesa estreita para os pinos" : "Pinos não cabem na nervura";
+        const float w = medir_largura_texto(font, msg, 16.0f);
+        const float ym = y_base_aco + 34.0f;
+        DrawRectangle((int)(centro_x - w / 2.0f - 6.0f), (int)ym, (int)w + 12, 20, GetColor(0xDC2626EE));
+        desenhar_texto_nitido(font, msg, centro_x - w / 2.0f, ym + 2.0f, 16.0f, WHITE);
     }
-    float y_txt_laje = y_topo_laje - 25.0f;
 
-    Color corPillLajeBg  = tema_escuro ? Fade(BLACK, 0.70f) : GetColor(0xF1F5F9FF);
-    Color corPillLajeTxt = tema_escuro ? GetColor(0x4ADE80FF) : GetColor(0x15803DFF);
-    DrawRectangle((int)x_txt_laje, (int)y_txt_laje, (int)w_txt_laje + 14, 22, corPillLajeBg);
-    if (!tema_escuro) {
-        DrawRectangleLines((int)x_txt_laje, (int)y_txt_laje, (int)w_txt_laje + 14, 22, GetColor(0xCBD5E1FF));
+    // 5. Rótulos da laje (acima) e do perfil (abaixo), restritos à área do desenho
+    auto pilula = [&](const std::string& txt, float x_desejado, float y, Color fundo, Color texto, bool borda) {
+        const float w = medir_largura_texto(font, txt.c_str(), 16.0f);
+        float x = std::clamp(x_desejado, area_x0, std::max(area_x0, area_x1 - w - 14.0f));
+        DrawRectangle((int)x, (int)y, (int)w + 14, 22, fundo);
+        if (borda) DrawRectangleLines((int)x, (int)y, (int)w + 14, 22, GetColor(0xCBD5E1FF));
+        desenhar_texto_nitido(font, txt.c_str(), x + 7.0f, y + 3.0f, 16.0f, texto);
+    };
+    std::string txt_laje;
+    if (!eh_deck) {
+        txt_laje = fmt("bef = %.0f mm  ·  tc = %.0f mm", rel.fase2.bef_mm, cfg.laje.tc_mm);
+    } else {
+        txt_laje = fmt("bef = %.0f mm  ·  tc = %.0f mm  ·  hF = %.0f mm", rel.fase2.bef_mm, cfg.laje.tc_mm, cfg.laje.hF_mm);
     }
-    desenhar_texto_nitido(font, txt_laje.c_str(), x_txt_laje + 7.0f, y_txt_laje + 3.0f, 16.0f, corPillLajeTxt);
+    const float w_laje = medir_largura_texto(font, txt_laje.c_str(), 16.0f);
+    pilula(txt_laje, centro_x - w_laje / 2.0f - 7.0f, y_topo_laje - 30.0f,
+        tema_escuro ? Fade(BLACK, 0.70f) : GetColor(0xF1F5F9FF),
+        tema_escuro ? GetColor(0x4ADE80FF) : GetColor(0x15803DFF), !tema_escuro);
 
-    std::string txt_perfil = p.nome + "  (d = " + std::to_string((int)p.d) + " mm, bf = " + std::to_string((int)p.bf) + " mm, tf = " + TextFormat("%.1f", p.tf) + " mm)";
-    float w_txt_p = medir_largura_texto(font, txt_perfil.c_str(), 16.0f);
-    float x_txt_p = (float)centro_x - w_txt_p / 2.0f;
-    if (x_txt_p < painel_dir_x_inicio + 12.0f) x_txt_p = painel_dir_x_inicio + 12.0f;
-    if (x_txt_p + w_txt_p + 16.0f > painel_dir_x_fim - 12.0f) {
-        x_txt_p = painel_dir_x_fim - w_txt_p - 24.0f;
-    }
-    float y_txt_p = std::min(canvas_base_y - 28.0f, y_base_aco + 8.0f);
-
-    Color corPillPerfilBg  = tema_escuro ? Fade(BLACK, 0.70f) : GetColor(0x1E293BFF);
-    Color corPillPerfilTxt = WHITE;
-    DrawRectangle((int)x_txt_p, (int)y_txt_p, (int)w_txt_p + 14, 22, corPillPerfilBg);
-    desenhar_texto_nitido(font, txt_perfil.c_str(), x_txt_p + 7.0f, y_txt_p + 3.0f, 16.0f, corPillPerfilTxt);
+    const std::string txt_perfil = p.nome;
+    const float w_perfil = medir_largura_texto(font, txt_perfil.c_str(), 16.0f);
+    pilula(txt_perfil, centro_x - w_perfil / 2.0f - 7.0f, std::min(canvas_base_y - 30.0f, y_base_aco + 8.0f),
+        tema_escuro ? Fade(BLACK, 0.70f) : GetColor(0x1E293BFF), WHITE, false);
 }
 
 // ============================================================================
-// PONTO DE ENTRADA PRINCIPAL DA INTERFACE GRÁFICA
+// PONTO DE ENTRADA DA INTERFACE GRÁFICA
 // ============================================================================
 int main() {
     const int screenWidth = 1480;
     const int screenHeight = 880;
 
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
-    InitWindow(screenWidth, screenHeight, "VMP - Dimensionamento de Vigas Mistas de Aço e Concreto | NBR 8800 (v2008 / v2024)");
+    InitWindow(screenWidth, screenHeight, "VMP - Vigas mistas de aço e concreto (NBR 8800)");
     SetTargetFPS(60);
 
     rlImGuiSetLoadFontsCallback(carregar_fontes_imgui);
     rlImGuiSetup(true);
 
+    // Vírgula decimal na exibição e na digitação (só a interface; o cálculo não lê texto)
+    if (!std::setlocale(LC_NUMERIC, "pt-BR") && !std::setlocale(LC_NUMERIC, "Portuguese_Brazil.1252")) {
+        std::setlocale(LC_NUMERIC, "Portuguese");
+    }
+    ImGui::GetPlatformIO().Platform_LocaleDecimalPoint = (ImWchar)*std::localeconv()->decimal_point;
+
     bool tema_escuro = true;
     aplicar_tema_ui(tema_escuro);
 
     std::vector<int> codepointsRaylib;
-    codepointsRaylib.reserve(512);
     for (int i = 32; i <= 255; ++i) codepointsRaylib.push_back(i);
     for (int i = 0x0100; i <= 0x017F; ++i) codepointsRaylib.push_back(i);
-    codepointsRaylib.push_back(0x2264);
-    codepointsRaylib.push_back(0x2265);
-    codepointsRaylib.push_back(0x03B7);
+    for (int i = 0x0391; i <= 0x03C9; ++i) codepointsRaylib.push_back(i);
+    for (int c : { 0x2013, 0x2014, 0x2212, 0x2264, 0x2265 }) codepointsRaylib.push_back(c);
 
     const char* fontRaylibPath = "C:\\Windows\\Fonts\\seguisb.ttf";
     if (!FileExists(fontRaylibPath)) fontRaylibPath = "C:\\Windows\\Fonts\\segoeuib.ttf";
@@ -560,240 +525,161 @@ int main() {
     Font fontRaylib = LoadFontEx(fontRaylibPath, 16, codepointsRaylib.data(), (int)codepointsRaylib.size());
     Font fontRaylibTitulo = LoadFontEx(fontRaylibPath, 18, codepointsRaylib.data(), (int)codepointsRaylib.size());
 
-    // Inicialização usando as estruturas unificadas de modelos.h
     VigaMistaConfig cfg;
-    cfg.norma = NormaEdicao::NBR8800_2024;
-    cfg.perfil = perfil_w360x51();
-    cfg.aco = aco_a572_gr50();
-    cfg.concreto = concreto_c30();
-
-    cfg.laje.tipo = LAJE_MACICA;
-    cfg.laje.tc_mm = 120.0;
-    cfg.laje.hF_mm = 0.0;
-    cfg.laje.bF_mm = 120.0;
-    cfg.laje.eF_mm = 200.0;
-    cfg.laje.nervura_paralela = false;
-
-    cfg.conector.tipo = CONECTOR_STUD_BOLT;
-    cfg.conector.d = 19.0;
-    cfg.conector.h = 100.0;
-    cfg.conector.fu = 420.0;
-    cfg.conector.nt = 1;
-    cfg.conector.k_nervuras = 1;
-    cfg.conector.espacamento_adotado_mm = 200.0;
-
-    cfg.geometria.L_vao_mm = 7000.0;
-    cfg.geometria.Lb_mm = 3500.0;
-    cfg.geometria.dist_esq_mm = 1750.0;
-    cfg.geometria.dist_dir_mm = 1750.0;
-    cfg.geometria.eh_viga_borda = false;
-    cfg.geometria.escorada = false;
-
-    cfg.acoes.g1_kN_m = 5.749;
-    cfg.acoes.q1_kN_m = 1.750;
-    cfg.acoes.g2_kN_m = 7.000;
-    cfg.acoes.q2_kN_m = 5.250;
-    cfg.acoes.psi1 = 0.70;
-    cfg.acoes.psi2 = 0.40;
-
-    int norma_idx = 0;        // 0 = 2024 (nbr8800::v2024), 1 = 2008 (nbr8800::v2008)
-    int perfil_modo_idx = 0;  // 0 = Perfis Rápidos (Caso de Estudo), 1 = Catálogo Completo Gerdau (W) / Soldado (VS), 2 = Personalizado
-    int perfil_idx = 0;       // 0 = W360x51, 1 = W360x57.8, 2 = W460x89
-    int perfil_cat_idx = 0;   // Índice na lista completa de 157 perfis
-    int deck_cat_idx = 0;     // Índice na lista de fôrmas Steel Deck Metform
-    int laje_idx = 0;         // 0 = Maciça, 1 = Steel Deck
-    int orient_deck_idx = 0;  // 0 = Perpendicular, 1 = Paralela
-
-    // Ações: 0 = automático (g1 e q1 pela ferramenta; g2 e q2 informados), 1 = manual (kN/m)
-    int modo_cargas = 0;
+    int norma_idx = 0;        // 0 = NBR 8800:2024, 1 = NBR 8800:2008
+    int perfil_modo_idx = 0;  // 0 = catálogo, 1 = perfil soldado por dimensões
+    int perfil_cat_idx = 0;
+    int laje_idx = 0;         // 0 = maciça, 1 = com fôrma de aço
+    int orient_deck_idx = 0;  // 0 = perpendicular, 1 = paralela
+    int modo_cargas = 0;      // 0 = automático, 1 = manual (kN/m)
     cargas::EntradasCargas entradas_cargas;
-
-    // Concreto: Ecs calculado pela norma selecionada (4.6.3.1) ou informado manualmente
     bool ecs_automatico = true;
     int agregado_idx = 1;     // 0 basalto/diabásio, 1 granito/gnaisse, 2 calcário, 3 arenito
+    const double alphas_ag[] = { 1.2, 1.0, 0.9, 0.7 };
     nbr6120::AssistenteCargasConfig assist_cfg;
 
+    // Carrega um estudo de caso do TCC (1 = V1 com fôrma, 2 = V2 maciça). As ações vêm prontas: modo manual.
+    auto carregar_exemplo = [&](int qual) {
+        cfg = (qual == 1) ? estudo_caso_v1::configuracao() : estudo_caso_v2::configuracao();
+        norma_idx = 0;
+        perfil_modo_idx = 0;
+        perfil_cat_idx = std::max(0, indice_perfil_catalogo(cfg.perfil.nome));
+        laje_idx = (cfg.laje.tipo == LAJE_STEEL_DECK) ? 1 : 0;
+        orient_deck_idx = cfg.laje.nervura_paralela ? 1 : 0;
+        modo_cargas = 1;
+        ecs_automatico = true;
+        agregado_idx = 1;
+        for (int i = 0; i < 4; ++i) if (std::fabs(cfg.concreto.alpha_ag - alphas_ag[i]) < 1e-6) agregado_idx = i;
+    };
+    carregar_exemplo(1);
+
     while (!WindowShouldClose()) {
-        int cur_w = GetScreenWidth();
-        int cur_h = GetScreenHeight();
+        const int cur_w = GetScreenWidth();
+        const int cur_h = GetScreenHeight();
 
         cfg.norma = (norma_idx == 0) ? NormaEdicao::NBR8800_2024 : NormaEdicao::NBR8800_2008;
         cfg.laje.tipo = (laje_idx == 0) ? LAJE_MACICA : LAJE_STEEL_DECK;
         cfg.laje.nervura_paralela = (orient_deck_idx == 1);
-
-        if (perfil_modo_idx == 2) {
-            calcular_propriedades_secao_i(cfg.perfil);
-        }
-
+        if (perfil_modo_idx == 1) calcular_propriedades_secao_i(cfg.perfil);
         if (ecs_automatico) {
             cfg.concreto.Ecs_MPa = (cfg.norma == NormaEdicao::NBR8800_2024)
                 ? nbr8800::v2024::calcularEcsConcreto(cfg.concreto.fck_MPa, cfg.concreto.alpha_ag)
                 : nbr8800::v2008::calcularEcsConcreto(cfg.concreto.fck_MPa, cfg.concreto.alpha_ag);
         }
+        if (modo_cargas == 0) cargas::aplicar_cargas(cfg, cargas::calcular_cargas_viga(cfg, entradas_cargas));
 
-        // Ações automáticas: recalculadas a cada quadro, para acompanhar perfil, laje e vão
-        if (modo_cargas == 0) {
-            cargas::aplicar_cargas(cfg, cargas::calcular_cargas_viga(cfg, entradas_cargas));
-        }
+        const RelatorioVigaMista rel = verificar_viga_mista(cfg);
+        const auto& kc = rel.conectores;
+        const auto& mom = rel.fase2.momento_misto;
+        const bool ed2024 = (cfg.norma == NormaEdicao::NBR8800_2024);
+        const bool eh_deck = (cfg.laje.tipo == LAJE_STEEL_DECK);
+        const bool deck_perp = eh_deck && !cfg.laje.nervura_paralela;
 
-        // Executa o verificador que reutiliza rotinas_nbr8800 (v2008 / v2024) e rotinas_vmp
-        RelatorioVigaMista rel = verificar_viga_mista(cfg);
-
-        float margem = 14.0f;
-        float menu_bar_h = 24.0f;
-        float margem_y = margem + menu_bar_h;
-        float painel_esq_w = std::min(640.0f, cur_w * 0.43f);
-        float painel_dir_x = painel_esq_w + margem * 2.0f;
-        float painel_dir_w = cur_w - painel_dir_x - margem;
-        float canvas_h = std::max(340.0f, cur_h * 0.45f);
-        float canvas_y = margem_y;
-        float tabela_y = canvas_y + canvas_h + margem;
-        float tabela_h = cur_h - tabela_y - margem;
+        const float margem = 14.0f;
+        const float margem_y = margem + 24.0f;
+        const float painel_esq_w = std::min(600.0f, cur_w * 0.40f);
+        const float painel_dir_x = painel_esq_w + margem * 2.0f;
+        const float painel_dir_w = cur_w - painel_dir_x - margem;
+        const float canvas_h = std::max(340.0f, cur_h * 0.45f);
+        const float canvas_y = margem_y;
+        const float tabela_y = canvas_y + canvas_h + margem;
+        const float tabela_h = cur_h - tabela_y - margem;
 
         BeginDrawing();
-        Color corFundoJanela   = tema_escuro ? GetColor(0x181B22FF) : GetColor(0xEDF1F7FF);
-        Color corCanvasBg      = tema_escuro ? GetColor(0x1F242EFF) : GetColor(0xFFFFFFFF);
-        Color corCanvasBorda   = tema_escuro ? GetColor(0x353E50FF) : GetColor(0xCBD5E1FF);
-        Color corTituloBarra   = tema_escuro ? GetColor(0x141820FF) : GetColor(0xF1F5F9FF);
-        Color corTituloTxt     = tema_escuro ? GetColor(0x60A5FAFF) : GetColor(0x1E40AFFF);
-        Color corBadgeNormaBg  = tema_escuro ? GetColor(0x283244FF) : GetColor(0xE2E8F0FF);
-        Color corBadgeNormaTxt = tema_escuro ? GetColor(0x93C5FDFF) : GetColor(0x1D4ED8FF);
+        ClearBackground(tema_escuro ? GetColor(0x181B22FF) : GetColor(0xEDF1F7FF));
 
-        ClearBackground(corFundoJanela);
-
-        // 1. ÁREA GRÁFICA DE DESENHO (RAYLIB)
+        // 1. ÁREA DE DESENHO (RAYLIB)
+        const Color corCanvasBg = tema_escuro ? GetColor(0x1F242EFF) : GetColor(0xFFFFFFFF);
         DrawRectangle((int)painel_dir_x, (int)canvas_y, (int)painel_dir_w, (int)canvas_h, corCanvasBg);
-        DrawRectangleLines((int)painel_dir_x, (int)canvas_y, (int)painel_dir_w, (int)canvas_h, corCanvasBorda);
+        DrawRectangleLines((int)painel_dir_x, (int)canvas_y, (int)painel_dir_w, (int)canvas_h,
+            tema_escuro ? GetColor(0x353E50FF) : GetColor(0xCBD5E1FF));
+        DrawRectangle((int)painel_dir_x, (int)canvas_y, (int)painel_dir_w, 38, tema_escuro ? GetColor(0x141820FF) : GetColor(0xF1F5F9FF));
+        desenhar_texto_nitido(fontRaylibTitulo, "Seção transversal", painel_dir_x + 16.0f, canvas_y + 9.0f, 18.0f,
+            tema_escuro ? GetColor(0x60A5FAFF) : GetColor(0x1E40AFFF));
+        const char* badge_norma = ed2024 ? "NBR 8800:2024" : "NBR 8800:2008";
+        const float w_b_norma = medir_largura_texto(fontRaylib, badge_norma, 16.0f);
+        const float x_badge = painel_dir_x + painel_dir_w - w_b_norma - 20.0f;
+        DrawRectangle((int)x_badge - 6, (int)canvas_y + 8, (int)w_b_norma + 12, 22, tema_escuro ? GetColor(0x283244FF) : GetColor(0xE2E8F0FF));
+        desenhar_texto_nitido(fontRaylib, badge_norma, x_badge, canvas_y + 11.0f, 16.0f, tema_escuro ? GetColor(0x93C5FDFF) : GetColor(0x1D4ED8FF));
 
-        DrawRectangle((int)painel_dir_x, (int)canvas_y, (int)painel_dir_w, 38, corTituloBarra);
-        desenhar_texto_nitido(fontRaylibTitulo, "SEÇÃO TRANSVERSAL MISTA (AÇO + CONCRETO)", painel_dir_x + 16.0f, canvas_y + 9.0f, 18.0f, corTituloTxt);
+        desenhar_secao_viga_mista(cfg, rel, painel_dir_x, canvas_y, canvas_y + canvas_h, painel_dir_w, fontRaylib, tema_escuro);
 
-        std::string badge_norma = (norma_idx == 0) ? "nbr8800::v2024" : "nbr8800::v2008";
-        float w_b_norma = medir_largura_texto(fontRaylib, badge_norma.c_str(), 16.0f);
-        float x_badge = painel_dir_x + painel_dir_w - w_b_norma - 20.0f;
-        DrawRectangle((int)x_badge - 6, (int)canvas_y + 8, (int)w_b_norma + 12, 22, corBadgeNormaBg);
-        desenhar_texto_nitido(fontRaylib, badge_norma.c_str(), x_badge, canvas_y + 11.0f, 16.0f, corBadgeNormaTxt);
-
-        int canvas_centro_x = (int)(painel_dir_x + painel_dir_w / 2.0f);
-        desenhar_secao_viga_mista(cfg, rel, canvas_centro_x, canvas_y, canvas_y + canvas_h, painel_dir_w, fontRaylib, tema_escuro);
-
-        // 2. INTERFACE DEAR IMGUI
+        // 2. DEAR IMGUI
         rlImGuiBegin();
+
+        const ImVec4 corOk    = tema_escuro ? ImVec4(0.20f, 0.85f, 0.35f, 1.0f) : ImVec4(0.08f, 0.58f, 0.20f, 1.0f);
+        const ImVec4 corFalha = tema_escuro ? ImVec4(1.00f, 0.35f, 0.35f, 1.0f) : ImVec4(0.85f, 0.15f, 0.15f, 1.0f);
+        const ImVec4 corAviso = tema_escuro ? ImVec4(1.00f, 0.80f, 0.25f, 1.0f) : ImVec4(0.75f, 0.45f, 0.00f, 1.0f);
+        const ImVec4 corSecao = tema_escuro ? ImVec4(0.40f, 0.72f, 1.00f, 1.0f) : ImVec4(0.10f, 0.40f, 0.85f, 1.0f);
+        auto titulo = [&](const char* t) { ImGui::Spacing(); ImGui::TextColored(corSecao, "%s", t); };
+        auto aviso = [&](const std::string& t) { ImGui::PushStyleColor(ImGuiCol_Text, corFalha); ImGui::TextWrapped("%s", t.c_str()); ImGui::PopStyleColor(); };
+        const float input_w = 140.0f;
+        auto campo = [&](const char* rotulo, double* v, double passo, double passo_rapido, const char* formato) {
+            ImGui::SetNextItemWidth(input_w);
+            return ImGui::InputDouble(rotulo, v, passo, passo_rapido, formato);
+        };
 
         if (ImGui::BeginMainMenuBar()) {
             if (ImGui::BeginMenu("Exibição")) {
-                if (ImGui::MenuItem("Tema Escuro", nullptr, tema_escuro)) {
-                    if (!tema_escuro) {
-                        tema_escuro = true;
-                        aplicar_tema_ui(true);
-                    }
-                }
-                if (ImGui::MenuItem("Tema Claro", nullptr, !tema_escuro)) {
-                    if (tema_escuro) {
-                        tema_escuro = false;
-                        aplicar_tema_ui(false);
-                    }
-                }
+                if (ImGui::MenuItem("Tema escuro", nullptr, tema_escuro) && !tema_escuro) { tema_escuro = true; aplicar_tema_ui(true); }
+                if (ImGui::MenuItem("Tema claro", nullptr, !tema_escuro) && tema_escuro) { tema_escuro = false; aplicar_tema_ui(false); }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Exemplos")) {
-                if (ImGui::MenuItem("Estudo de caso V1 (TCC) - W460x52, MF-75, L = 9 m")) {
-                    cfg = estudo_caso_v1::configuracao();
-                    norma_idx = 0;
-                    perfil_modo_idx = 0;
-                    perfil_idx = 3;
-                    laje_idx = 1;
-                    orient_deck_idx = 0;
-                    modo_cargas = 1;  // estudo de caso: ações já calculadas em estudo_caso.h
-                    ecs_automatico = true;
-                    agregado_idx = 1;
-                    const auto& decks = obter_catalogo_steel_deck();
-                    for (int n = 0; n < (int)decks.size(); ++n) {
-                        if (std::string(decks[n].chave) == "MF-75|140|80") deck_cat_idx = n;
-                    }
-                }
+                if (ImGui::MenuItem("V1 (TCC): fôrma MF-75, W 460 x 52,0, L = 9 m")) carregar_exemplo(1);
+                if (ImGui::MenuItem("V2 (TCC): laje maciça 120 mm, W 460 x 52,0, L = 9 m")) carregar_exemplo(2);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Norma")) {
-                if (ImGui::MenuItem("ABNT NBR 8800:2024 (nbr8800::v2024)", nullptr, norma_idx == 0)) norma_idx = 0;
-                if (ImGui::MenuItem("ABNT NBR 8800:2008 (nbr8800::v2008)", nullptr, norma_idx == 1)) norma_idx = 1;
+                if (ImGui::MenuItem("ABNT NBR 8800:2024", nullptr, norma_idx == 0)) norma_idx = 0;
+                if (ImGui::MenuItem("ABNT NBR 8800:2008", nullptr, norma_idx == 1)) norma_idx = 1;
                 ImGui::EndMenu();
             }
-            float w_total = ImGui::GetWindowWidth();
-            std::string status_bar = std::string(norma_idx == 0 ? "NBR 8800:2024 (v2024)" : "NBR 8800:2008 (v2008)") + "  |  " + (tema_escuro ? "Tema: Escuro" : "Tema: Claro");
-            float w_t = ImGui::CalcTextSize(status_bar.c_str()).x;
-            ImGui::SameLine(w_total - w_t - 24.0f);
-            ImGui::TextDisabled("%s", status_bar.c_str());
             ImGui::EndMainMenuBar();
         }
 
         // --------------------------------------------------------------------
-        // PAINEL ESQUERDO: ENTRADA DE DADOS & PARÂMETROS
+        // PAINEL ESQUERDO: DADOS DE ENTRADA
         // --------------------------------------------------------------------
         ImGui::SetNextWindowPos(ImVec2(margem, margem_y), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(painel_esq_w, cur_h - margem - margem_y), ImGuiCond_Always);
-        ImGui::Begin("Parâmetros da Estrutura", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
+        ImGui::Begin("Dados de entrada", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
 
-        float input_w = 145.0f;
+        if (ImGui::BeginTabBar("AbasEntrada")) {
 
-        if (ImGui::BeginTabBar("AbasVigaMista", ImGuiTabBarFlags_None)) {
-
-            // ABA 1: PERFIL I DE AÇO
-            if (ImGui::BeginTabItem("Perfil de Aço")) {
+            // ABA 1: PERFIL
+            if (ImGui::BeginTabItem("Perfil")) {
+                const char* modos_perfil[] = { "Catálogo (laminados W e soldados VS)", "Perfil soldado (dimensões)" };
                 ImGui::Spacing();
-                const char* modos_perfil[] = {
-                    "Perfis Rápidos (Estudo / Padrão)",
-                    "Catálogo Completo (Gerdau W & Soldados VS)",
-                    "Perfil Paramétrico Customizado"
-                };
-                ImGui::Text("Seleção do Perfil:");
                 ImGui::SetNextItemWidth(-1.0f);
-                ImGui::Combo("##ModoPerfilCombo", &perfil_modo_idx, modos_perfil, 3);
-                ImGui::Spacing();
+                if (ImGui::Combo("##ModoPerfil", &perfil_modo_idx, modos_perfil, 2) && perfil_modo_idx == 0) {
+                    cfg.perfil = criar_perfil_do_catalogo(obter_catalogo_perfis_completo()[perfil_cat_idx]);
+                }
 
                 if (perfil_modo_idx == 0) {
-                    const char* perfis[] = { "W 360 x 51,0", "W 360 x 57,8", "W 460 x 89,0", "W 460 x 52,0 (Estudo de caso V1)" };
-                    ImGui::Text("Perfil Rápido:");
+                    const auto& lista = obter_catalogo_perfis_completo();
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::Combo("##PerfilComboRapido", &perfil_idx, perfis, 4)) {
-                        if (perfil_idx == 0) cfg.perfil = perfil_w360x51();
-                        else if (perfil_idx == 1) cfg.perfil = perfil_w360x57_8();
-                        else if (perfil_idx == 2) cfg.perfil = perfil_w460x89();
-                        else if (perfil_idx == 3) cfg.perfil = perfil_w460x52();
-                    }
-                } else if (perfil_modo_idx == 1) {
-                    const auto& lista_cat = obter_catalogo_perfis_completo();
-                    static std::vector<std::string> nomes_cat;
-                    if (nomes_cat.empty()) {
-                        nomes_cat.reserve(lista_cat.size());
-                        for (const auto& item : lista_cat) {
-                            nomes_cat.push_back(std::string(item.nome) + " (" + (item.tipo == LAMINADO ? "Gerdau W" : "Soldado VS") + ")");
-                        }
-                    }
-
-                    ImGui::Text("Catálogo Normativo (%d perfis disponíveis):", (int)lista_cat.size());
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::BeginCombo("##CatalogoCompletoCombo", nomes_cat[perfil_cat_idx].c_str(), ImGuiComboFlags_HeightLarge)) {
-                        for (int n = 0; n < (int)nomes_cat.size(); n++) {
-                            const bool is_selected = (perfil_cat_idx == n);
-                            if (ImGui::Selectable(nomes_cat[n].c_str(), is_selected)) {
+                    if (ImGui::BeginCombo("##Catalogo", cfg.perfil.nome.c_str(), ImGuiComboFlags_HeightLarge)) {
+                        for (int n = 0; n < (int)lista.size(); n++) {
+                            const std::string rotulo = std::string(lista[n].nome) + (lista[n].tipo == LAMINADO ? "" : "  (soldado)");
+                            if (ImGui::Selectable(rotulo.c_str(), perfil_cat_idx == n)) {
                                 perfil_cat_idx = n;
-                                cfg.perfil = criar_perfil_do_catalogo(lista_cat[n]);
+                                cfg.perfil = criar_perfil_do_catalogo(lista[n]);
                             }
-                            if (is_selected) ImGui::SetItemDefaultFocus();
+                            if (perfil_cat_idx == n) ImGui::SetItemDefaultFocus();
                         }
                         ImGui::EndCombo();
                     }
                 } else {
-                    ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.2f, 1.0f), "Edição Paramétrica:");
-                    bool dimensoes_mudaram = false;
-                    ImGui::SetNextItemWidth(input_w); dimensoes_mudaram |= ImGui::InputDouble("Altura d (mm)", &cfg.perfil.d, 5.0, 20.0, "%.1f");
-                    ImGui::SetNextItemWidth(input_w); dimensoes_mudaram |= ImGui::InputDouble("Largura mesa bf (mm)", &cfg.perfil.bf, 5.0, 20.0, "%.1f");
-                    ImGui::SetNextItemWidth(input_w); dimensoes_mudaram |= ImGui::InputDouble("Espessura mesa tf (mm)", &cfg.perfil.tf, 0.5, 2.0, "%.2f");
-                    ImGui::SetNextItemWidth(input_w); dimensoes_mudaram |= ImGui::InputDouble("Espessura alma tw (mm)", &cfg.perfil.tw, 0.5, 1.0, "%.2f");
-                    if (dimensoes_mudaram) {
-                        // Zera as propriedades derivadas e recalcula imediatamente, antes de exibi-las
-                        cfg.perfil.nome = "Perfil Customizado";
+                    bool mudou = false;
+                    mudou |= campo("Altura d (mm)", &cfg.perfil.d, 5.0, 20.0, "%.1f");
+                    mudou |= campo("Largura da mesa bf (mm)", &cfg.perfil.bf, 5.0, 20.0, "%.1f");
+                    mudou |= campo("Espessura da mesa tf (mm)", &cfg.perfil.tf, 0.5, 2.0, "%.2f");
+                    mudou |= campo("Espessura da alma tw (mm)", &cfg.perfil.tw, 0.5, 1.0, "%.2f");
+                    if (mudou) {
+                        // Zera as propriedades derivadas e recalcula antes de exibi-las
+                        cfg.perfil.nome = "Perfil soldado";
+                        cfg.perfil.tipo = SOLDADO;
                         cfg.perfil.massa_kg_m = 0.0;  // sem catálogo: peso estimado por Ag x 7850
                         cfg.perfil.r = 0.0; cfg.perfil.d1 = 0.0;
                         cfg.perfil.Ag = 0.0; cfg.perfil.Ix = 0.0; cfg.perfil.Iy = 0.0;
@@ -804,59 +690,113 @@ int main() {
                         calcular_propriedades_secao_i(cfg.perfil);
                     }
                 }
-
+                // Propriedades geométricas, uma por linha, agrupadas por eixo
+                const auto& pf = cfg.perfil;
+                const double massa = (pf.massa_kg_m > 0.0) ? pf.massa_kg_m : pf.Ag * 7850e-6;
+                const double h_alma = (pf.h > 0.0) ? pf.h : pf.d - 2.0 * pf.tf;
+                // O catálogo não traz Wy/Zy: calculados pela geometria quando ausentes
+                const double Wy = (pf.Wy > 0.0) ? pf.Wy : 2.0 * pf.Iy / std::max(1e-6, pf.bf);
+                const double Zy = (pf.Zy > 0.0) ? pf.Zy : pf.bf * pf.bf * pf.tf / 2.0 + (pf.d - 2.0 * pf.tf) * pf.tw * pf.tw / 4.0;
                 ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.2f, 0.8f, 0.4f, 1.0f), "Propriedades Nominais da Seção:");
-                ImGui::BulletText("Nome: %s", cfg.perfil.nome.c_str());
-                ImGui::BulletText("d = %.1f mm  |  bf = %.1f mm", cfg.perfil.d, cfg.perfil.bf);
-                ImGui::BulletText("tf = %.2f mm  |  tw = %.2f mm", cfg.perfil.tf, cfg.perfil.tw);
-                ImGui::BulletText("Área Ag = %.2f cm²  |  Inércia Ix = %.0f cm⁴", cfg.perfil.Ag / 100.0, cfg.perfil.Ix / 1e4);
-                ImGui::BulletText("Módulo Elástico Wx = %.1f cm³  |  Plástico Zx = %.1f cm³", cfg.perfil.Wx / 1e3, cfg.perfil.Zx / 1e3);
-
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Aço Estrutural:");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Escoamento fy (MPa)", &cfg.aco.fy_MPa, 10.0, 50.0, "%.1f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Módulo Elasticidade E (MPa)", &cfg.aco.E_MPa, 5000.0, 10000.0, "%.0f");
+                const ImGuiTableFlags flags_prop = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY;
+                if (ImGui::BeginTable("PropPerfil", 3, flags_prop, ImVec2(0.0f, ImGui::GetContentRegionAvail().y))) {
+                    ImGui::TableSetupColumn("Grandeza", ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("Valor", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+                    ImGui::TableSetupColumn("Unidade", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+                    auto grupo = [&](const char* nome) {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::TextColored(corSecao, "%s", nome);
+                    };
+                    auto linha = [&](const char* nome, double valor, const char* formato, const char* unidade) {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0); ImGui::Text("%s", nome);
+                        ImGui::TableSetColumnIndex(1);
+                        const std::string v = fmt(formato, valor);
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetColumnWidth() - ImGui::CalcTextSize(v.c_str()).x);
+                        ImGui::Text("%s", v.c_str());
+                        ImGui::TableSetColumnIndex(2); ImGui::TextDisabled("%s", unidade);
+                    };
+                    grupo("Dimensões");
+                    linha("Altura d", pf.d, "%.1f", "mm");
+                    linha("Largura da mesa bf", pf.bf, "%.1f", "mm");
+                    linha("Espessura da mesa tf", pf.tf, "%.2f", "mm");
+                    linha("Espessura da alma tw", pf.tw, "%.2f", "mm");
+                    linha("Altura da alma h", h_alma, "%.1f", "mm");
+                    linha("Área Ag", pf.Ag / 100.0, "%.2f", "cm²");
+                    linha("Massa", massa, "%.1f", "kg/m");
+                    grupo("Eixo x (maior inércia)");
+                    linha("Momento de inércia Ix", pf.Ix / 1e4, "%.0f", "cm⁴");
+                    linha("Módulo elástico Wx", pf.Wx / 1e3, "%.1f", "cm³");
+                    linha("Módulo plástico Zx", pf.Zx / 1e3, "%.1f", "cm³");
+                    linha("Raio de giração rx", pf.rx / 10.0, "%.2f", "cm");
+                    grupo("Eixo y (menor inércia)");
+                    linha("Momento de inércia Iy", pf.Iy / 1e4, "%.0f", "cm⁴");
+                    linha("Módulo elástico Wy", Wy / 1e3, "%.1f", "cm³");
+                    linha("Módulo plástico Zy", Zy / 1e3, "%.1f", "cm³");
+                    linha("Raio de giração ry", pf.ry / 10.0, "%.2f", "cm");
+                    grupo("Torção e esbeltez");
+                    linha("Inércia à torção It", pf.It / 1e4, "%.1f", "cm⁴");
+                    linha("Constante de empenamento Cw", pf.Cw / 1e6, "%.0f", "cm⁶");
+                    linha("Esbeltez da mesa bf / 2tf", pf.bf / std::max(1e-6, 2.0 * pf.tf), "%.2f", "");
+                    linha("Esbeltez da alma h / tw", h_alma / std::max(1e-6, pf.tw), "%.1f", "");
+                    ImGui::EndTable();
+                }
                 ImGui::EndTabItem();
             }
 
-            // ABA 2: LAJE DE CONCRETO & STEEL DECK
-            if (ImGui::BeginTabItem("Laje & Deck")) {
+            // ABA 2: MATERIAIS
+            if (ImGui::BeginTabItem("Materiais")) {
+                titulo("Aço do perfil");
+                campo("Resistência ao escoamento fy (MPa)", &cfg.aco.fy_MPa, 10.0, 50.0, "%.0f");
+                campo("Módulo de elasticidade E (MPa)", &cfg.aco.E_MPa, 5000.0, 10000.0, "%.0f");
+
+                titulo("Concreto da laje");
+                campo("Resistência característica fck (MPa)", &cfg.concreto.fck_MPa, 5.0, 10.0, "%.0f");
+                const char* agregados[] = { "Basalto e diabásio (αE = 1,2)", "Granito e gnaisse (αE = 1,0)", "Calcário (αE = 0,9)", "Arenito (αE = 0,7)" };
+                ImGui::SetNextItemWidth(input_w * 1.9f);
+                if (ImGui::Combo("Agregado graúdo", &agregado_idx, agregados, 4)) cfg.concreto.alpha_ag = alphas_ag[agregado_idx];
+                ImGui::Checkbox("Calcular Ecs pela norma", &ecs_automatico);
+                if (ecs_automatico) {
+                    ImGui::TextDisabled("Ecs = %.0f MPa (%s)", cfg.concreto.Ecs_MPa, ed2024 ? "0,85 · αE · 5600 · √fck" : "4760 · √fck");
+                } else {
+                    campo("Módulo secante Ecs (MPa)", &cfg.concreto.Ecs_MPa, 500.0, 1000.0, "%.0f");
+                }
+                ImGui::TextDisabled("ηc = %.3f", mom.eta_c);
+
+                titulo("Conector (pino com cabeça)");
+                campo("Resistência à ruptura fu (MPa)", &cfg.conector.fu, 10.0, 50.0, "%.0f");
+                ImGui::EndTabItem();
+            }
+
+            // ABA 3: LAJE
+            if (ImGui::BeginTabItem("Laje")) {
+                const char* tipos_laje[] = { "Laje maciça", "Laje com fôrma de aço (steel deck)" };
                 ImGui::Spacing();
-                const char* tipos_laje[] = { "Laje Maciça de Concreto", "Laje Mista com Steel Deck" };
-                ImGui::Text("Tipo da Solução:");
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::Combo("##TipoLajeCombo", &laje_idx, tipos_laje, 2)) {
-                    if (laje_idx == 1 && cfg.laje.hF_mm <= 0.0) {
-                        cfg.laje.hF_mm = 75.0;
-                        cfg.laje.bF_mm = 137.0;
-                        cfg.laje.eF_mm = 274.0;
-                        if (cfg.laje.tc_mm > 100.0) cfg.laje.tc_mm = 65.0;
-                    } else if (laje_idx == 0) {
+                if (ImGui::Combo("##TipoLaje", &laje_idx, tipos_laje, 2)) {
+                    if (laje_idx == 1) {
+                        for (const auto& item : obter_catalogo_steel_deck()) {
+                            if (std::string(item.chave) == "MF-75|140|80") {
+                                cfg.laje.hF_mm = item.hF_mm; cfg.laje.eF_mm = item.passo_eF_mm;
+                                cfg.laje.bF_mm = item.bF_medio_mm; cfg.laje.tf_deck_mm = item.espessura_mm;
+                                cfg.laje.tc_mm = item.h_total_mm - item.hF_mm;
+                            }
+                        }
+                    } else {
+                        cfg.laje.tc_mm += cfg.laje.hF_mm;  // mantém a espessura total
                         cfg.laje.hF_mm = 0.0;
                     }
                 }
 
-                ImGui::Spacing();
                 if (laje_idx == 1) {
                     const auto& lista_decks = obter_catalogo_steel_deck();
-                    static std::vector<std::string> nomes_deck;
-                    if (nomes_deck.empty()) {
-                        nomes_deck.reserve(lista_decks.size());
-                        for (const auto& item : lista_decks) {
-                            nomes_deck.push_back(std::string(item.chave) + " (h=" + std::to_string((int)item.h_total_mm) + "mm, t=" + std::to_string(item.espessura_mm).substr(0, 4) + "mm)");
-                        }
-                    }
-
-                    ImGui::TextColored(ImVec4(0.2f, 0.8f, 0.8f, 1.0f), "Catálogo Metform (%d opções de fôrma):", (int)lista_decks.size());
+                    const int idx_deck = indice_deck_catalogo(cfg.laje);
+                    const std::string previa = (idx_deck >= 0) ? nome_deck(lista_decks[idx_deck]) : "Personalizada (valores editados)";
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::BeginCombo("##DeckCatalogoCombo", nomes_deck[deck_cat_idx].c_str(), ImGuiComboFlags_HeightLarge)) {
-                        for (int n = 0; n < (int)nomes_deck.size(); n++) {
-                            const bool is_selected = (deck_cat_idx == n);
-                            if (ImGui::Selectable(nomes_deck[n].c_str(), is_selected)) {
-                                deck_cat_idx = n;
+                    if (ImGui::BeginCombo("##Deck", previa.c_str(), ImGuiComboFlags_HeightLarge)) {
+                        for (int n = 0; n < (int)lista_decks.size(); n++) {
+                            if (ImGui::Selectable(nome_deck(lista_decks[n]).c_str(), idx_deck == n)) {
                                 const auto& d = lista_decks[n];
                                 cfg.laje.hF_mm = d.hF_mm;
                                 cfg.laje.eF_mm = d.passo_eF_mm;
@@ -864,207 +804,98 @@ int main() {
                                 cfg.laje.tf_deck_mm = d.espessura_mm;
                                 cfg.laje.tc_mm = d.h_total_mm - d.hF_mm;
                             }
-                            if (is_selected) ImGui::SetItemDefaultFocus();
+                            if (idx_deck == n) ImGui::SetItemDefaultFocus();
                         }
                         ImGui::EndCombo();
                     }
-
-                    ImGui::Spacing();
-                }
-
-                ImGui::SetNextItemWidth(input_w);
-                if (laje_idx == 0) {
-                    ImGui::InputDouble("Espessura da Laje tc (mm)", &cfg.laje.tc_mm, 5.0, 10.0, "%.1f");
-                } else {
-                    ImGui::InputDouble("Capa de Concreto tc (mm)", &cfg.laje.tc_mm, 5.0, 10.0, "%.1f");
-                }
-
-                if (laje_idx == 1) {
-                    ImGui::Spacing();
-                    ImGui::TextColored(ImVec4(0.2f, 0.8f, 0.8f, 1.0f), "Geometria da Fôrma Nervurada de Aço:");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Altura da Fôrma hF (mm)", &cfg.laje.hF_mm, 5.0, 10.0, "%.1f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Largura da Nervura bF (mm)", &cfg.laje.bF_mm, 5.0, 10.0, "%.1f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Passo entre Nervuras eF (mm)", &cfg.laje.eF_mm, 10.0, 50.0, "%.1f");
-
-                    const char* orientacoes[] = {
-                        "Nervuras Transversais (Perpendiculares à Viga)",
-                        "Nervuras Longitudinais (Paralelas à Viga)"
-                    };
+                    const char* orientacoes[] = { "Nervuras perpendiculares à viga", "Nervuras paralelas à viga" };
                     ImGui::SetNextItemWidth(-1.0f);
-                    ImGui::Combo("##OrientacaoCombo", &orient_deck_idx, orientacoes, 2);
+                    ImGui::Combo("##Orientacao", &orient_deck_idx, orientacoes, 2);
 
-                    ImGui::Spacing();
-                    ImGui::BulletText("Altura total da laje: %.1f mm (Capa tc = %.1f mm + Fôrma hF = %.1f mm)",
-                        cfg.laje.tc_mm + cfg.laje.hF_mm, cfg.laje.tc_mm, cfg.laje.hF_mm);
-                }
-
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Concreto da Laje:");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Resistência fck (MPa)", &cfg.concreto.fck_MPa, 5.0, 10.0, "%.1f");
-                const char* agregados[] = { "Basalto e diabásio (1,2)", "Granito e gnaisse (1,0)", "Calcário (0,9)", "Arenito (0,7)" };
-                const double alphas_ag[] = { 1.2, 1.0, 0.9, 0.7 };
-                ImGui::SetNextItemWidth(input_w * 1.6f);
-                if (ImGui::Combo("Agregado graúdo (αE)", &agregado_idx, agregados, 4)) {
-                    cfg.concreto.alpha_ag = alphas_ag[agregado_idx];
-                }
-                ImGui::Checkbox("Calcular Ec pela norma selecionada (4.6.3.1)", &ecs_automatico);
-                if (ecs_automatico) {
-                    ImGui::BulletText("Ec = %.0f MPa (%s)", cfg.concreto.Ecs_MPa,
-                        norma_idx == 0 ? "0,85·αE·5600·√fck" : "4760·√fck");
+                    if (ImGui::CollapsingHeader("Editar geometria da fôrma")) {
+                        campo("Altura das nervuras hF (mm)", &cfg.laje.hF_mm, 5.0, 10.0, "%.1f");
+                        campo("Largura média da nervura bF (mm)", &cfg.laje.bF_mm, 5.0, 10.0, "%.1f");
+                        campo("Passo das nervuras eF (mm)", &cfg.laje.eF_mm, 10.0, 50.0, "%.1f");
+                        campo("Concreto acima da fôrma tc (mm)", &cfg.laje.tc_mm, 5.0, 10.0, "%.1f");
+                    }
+                    // Avisos sempre visíveis, mesmo com a seção recolhida
+                    const char* ref = ed2024 ? "L.2.6.1" : "O.2.6.1";
+                    if (!kc.forma_hF_atende) aviso(fmt("hF > 75 mm: fora do campo de aplicação da norma (%s-a).", ref));
+                    if (!kc.forma_bF_atende) aviso(fmt("bF < 50 mm (%s-b).", ref));
+                    if (!kc.forma_capa_atende) aviso(fmt("Concreto acima da fôrma < 50 mm (%s-e).", ref));
                 } else {
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Módulo Secante Ecs (MPa)", &cfg.concreto.Ecs_MPa, 500.0, 1000.0, "%.0f");
+                    campo("Espessura tc (mm)", &cfg.laje.tc_mm, 5.0, 10.0, "%.0f");
                 }
-                ImGui::BulletText("Fator eta_c (bloco compressão): %.3f", rel.fase2.momento_misto.eta_c);
+
                 ImGui::EndTabItem();
             }
 
-            // ABA 3: CONECTORES STUD BOLT
-            if (ImGui::BeginTabItem("Stud Bolts")) {
+            // ABA 4: CONECTORES
+            if (ImGui::BeginTabItem("Conectores")) {
                 ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.2f, 1.0f), "Propriedades do Stud Bolt (Pino com Cabeça):");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Diâmetro do Pino d (mm)", &cfg.conector.d, 1.0, 3.0, "%.1f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Altura do Pino h (mm)", &cfg.conector.h, 5.0, 10.0, "%.1f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Resistência fu (MPa)", &cfg.conector.fu, 10.0, 50.0, "%.1f");
+                campo("Diâmetro d (mm)", &cfg.conector.d, 1.0, 3.0, "%.1f");
+                campo("Altura h (mm)", &cfg.conector.h, 5.0, 10.0, "%.0f");
 
                 ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
+                ImGui::SetNextItemWidth(input_w);
+                ImGui::InputInt(deck_perp ? "Pinos por nervura" : "Pinos por seção", &cfg.conector.nt);
+                cfg.conector.nt = std::max(1, cfg.conector.nt);
+                if (cfg.conector.nt > kc.nt_max_mesa) aviso(fmt("Não cabem %d pinos na mesa (máximo %d).", cfg.conector.nt, kc.nt_max_mesa));
 
-                bool eh_deck_perp = (cfg.laje.tipo == LAJE_STEEL_DECK && !cfg.laje.nervura_paralela);
-
-                if (eh_deck_perp) {
-                    ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Disposição em Steel Deck com Nervuras Perpendiculares:");
+                if (deck_perp) {
                     ImGui::SetNextItemWidth(input_w);
-                    ImGui::InputInt("Pinos por Nervura (nt)", &cfg.conector.nt);
-                    if (cfg.conector.nt < 1) cfg.conector.nt = 1;
-
-                    ImGui::TextDisabled("Capacidade transversal da mesa bf: até %d pinos lado a lado", rel.conectores.nt_max_mesa);
-                    if (cfg.conector.nt > rel.conectores.nt_max_mesa) {
-                        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "ATENÇÃO: nt = %d excede a largura da mesa bf (máximo %d pinos)!", cfg.conector.nt, rel.conectores.nt_max_mesa);
+                    ImGui::InputInt("Um a cada k nervuras", &cfg.conector.k_nervuras);
+                    cfg.conector.k_nervuras = std::max(1, cfg.conector.k_nervuras);
+                    ImGui::TextDisabled("s = %.0f mm", kc.el_espacamento_mm);
+                    if (kc.alerta_ancoragem_deck) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, corAviso);
+                        ImGui::TextWrapped("s > 450 mm: ancorar a fôrma ao perfil a cada 450 mm (%s).", ed2024 ? "L.2.6.2-b" : "O.2.6.2-b");
+                        ImGui::PopStyleColor();
                     }
-
-                    ImGui::Spacing();
-                    ImGui::SetNextItemWidth(input_w);
-                    ImGui::InputInt("Conector a cada k nervuras", &cfg.conector.k_nervuras);
-                    if (cfg.conector.k_nervuras < 1) cfg.conector.k_nervuras = 1;
-
-                    double passo_onda = (cfg.laje.eF_mm > 0.0) ? cfg.laje.eF_mm : 200.0;
-                    ImGui::BulletText("Passo da onda da fôrma: eF = %.1f mm", passo_onda);
-                    ImGui::BulletText("Espaçamento longitudinal resultante: s = k * eF = %.1f mm", rel.conectores.el_espacamento_mm);
                 } else {
-                    ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Disposição dos Conectores (Laje Maciça ou Nervuras Paralelas):");
-                    ImGui::SetNextItemWidth(input_w);
-                    ImGui::InputInt("Pinos por Linha Transversal (nt)", &cfg.conector.nt);
-                    if (cfg.conector.nt < 1) cfg.conector.nt = 1;
-
-                    ImGui::TextDisabled("Capacidade transversal da mesa bf: até %d pinos lado a lado", rel.conectores.nt_max_mesa);
-                    if (cfg.conector.nt > rel.conectores.nt_max_mesa) {
-                        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), "ATENÇÃO: nt = %d excede a largura da mesa bf (máximo %d pinos)!", cfg.conector.nt, rel.conectores.nt_max_mesa);
-                    }
-
-                    ImGui::Spacing();
-                    ImGui::SetNextItemWidth(input_w);
-                    ImGui::InputDouble("Espaçamento Longitudinal s (mm)", &cfg.conector.espacamento_adotado_mm, 10.0, 50.0, "%.1f");
+                    campo("Espaçamento s (mm)", &cfg.conector.espacamento_adotado_mm, 10.0, 50.0, "%.0f");
                 }
 
                 ImGui::Spacing();
                 ImGui::Separator();
-                ImGui::Spacing();
-
-                ImGui::TextColored(ImVec4(0.2f, 0.8f, 0.4f, 1.0f), "Diagnóstico da Conexão e Grau de Interação (Rotina E):");
-
-                // Tipo e Grau de Interação
-                if (rel.conectores.grau_interacao_eta >= 0.999) {
-                    ImGui::BulletText("Tipo de Interação: INTERAÇÃO COMPLETA (eta = 100 %%)");
-                } else {
-                    ImGui::BulletText("Tipo de Interação: INTERAÇÃO PARCIAL (eta = %.1f %%)", rel.conectores.grau_interacao_eta * 100.0f);
-                }
-
-                // Grau mínimo
-                if (rel.conectores.grau_interacao_atende) {
-                    ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.4f, 1.0f), "  -> Grau Mínimo Normativo: eta_min = %.2f [ATENDE: eta >= eta_min]", rel.conectores.grau_interacao_minimo);
-                } else {
-                    ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "  -> Grau Mínimo Normativo: eta_min = %.2f [NÃO ATENDE: eta < eta_min]", rel.conectores.grau_interacao_minimo);
-                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "     Reduza o espaçamento k ou aumente pinos/nervura para atingir o mínimo!");
-                }
-
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.2f, 1.0f), "Quantitativo de Conectores (Meio Vão / Vão Total):");
-                ImGui::BulletText("Linhas no meio vão: %d linhas [nlin = floor((L/2)/s)]", rel.conectores.n_linhas_meio_vao);
-                ImGui::BulletText("Conectores Adotados: %d por meio vão (%d no total da viga)", rel.conectores.n_semi_vao_adotado, rel.conectores.n_total_adotado);
-                ImGui::BulletText("Necessários p/ Interação Completa (100%%): %d por meio vão (%d no total da viga)", rel.conectores.n_semi_vao_calculado, rel.conectores.nl_conectores);
-                ImGui::BulletText("Sugestão - mínimo que atenderia ao grau mínimo: %d por meio vão (%d no total da viga)", rel.conectores.n_semi_vao_minimo, rel.conectores.n_total_minimo);
-                if (cfg.norma == NormaEdicao::NBR8800_2024) {
-                    ImGui::TextDisabled("     Com esse número, eta_i = %.3f (cr recalculado com o MRd correspondente).", rel.conectores.grau_interacao_minimo_sugestao);
-                }
-
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Esforços e Capacidade Resistente:");
-                ImGui::BulletText("Capacidade Unitária QRd: %.2f kN (Concreto: %.2f kN | Aço: %.2f kN)", rel.conectores.QRd_kN, rel.conectores.QRd1_concreto_kN, rel.conectores.QRd2_aco_kN);
-                ImGui::BulletText("Força Rasante Fhd (100%%): %.2f kN  |  Força Transmitida: %.2f kN", rel.conectores.Fhd_kN, rel.conectores.n_semi_vao_adotado * rel.conectores.QRd_kN);
-                ImGui::BulletText("Coeficientes Normativos: Rg = %.2f  |  Rp = %.2f", rel.conectores.Rg, rel.conectores.Rp);
-
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.2f, 1.0f), "Verificações Geométricas e Limites Normativos:");
-                ImGui::BulletText("Espaçamento Longitudinal: s = %.0f mm (Limites: %.0f a %.0f mm) %s", rel.conectores.el_espacamento_mm, rel.conectores.s_min_long_mm, rel.conectores.s_max_long_mm, rel.conectores.espacamento_atende ? "[OK]" : "[FORA DOS LIMITES]");
-                if (rel.conectores.alerta_ancoragem_deck) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "  [AVISO L.2.6.2-b] Espaçamento s > 450 mm: Prever fixação auxiliar da fôrma (soldas tampão) a cada 450 mm.");
-                }
-                ImGui::BulletText("Altura do Pino: h = %.0f mm (Mínimo exigido: %.0f mm) %s", cfg.conector.h, rel.conectores.h_min_normativo_mm, rel.conectores.altura_atende ? "[OK]" : "[INSUFICIENTE]");
-                ImGui::BulletText("Cobrimento Superior: c = %.1f mm (Mínimo da norma: %.1f mm) %s", rel.conectores.cobrimento_topo_mm, rel.conectores.cobrimento_min_mm, rel.conectores.cobrimento_atende ? "[OK]" : "[INSUFICIENTE]");
-                ImGui::BulletText("Diâmetro do Pino: d = %.1f mm (Máximo p/ mesa tf: %.1f mm) %s", cfg.conector.d, rel.conectores.d_max_mesa_mm, rel.conectores.diametro_mesa_atende ? "[OK]" : "[EXCESSIVO]");
-                ImGui::BulletText("Espaçamento Transversal: st_min = %.1f mm (4*d)", rel.conectores.s_transv_min_mm);
-                ImGui::BulletText("Largura da Mesa: bf = %.1f mm (Necessário p/ %d pinos: %.1f mm) %s", cfg.perfil.bf, cfg.conector.nt, rel.conectores.bf_min_necessario_mm, rel.conectores.largura_mesa_atende ? "[OK]" : "[INSUFICIENTE]");
-                if (cfg.laje.tipo == LAJE_STEEL_DECK && cfg.laje.nervura_paralela) {
-                    ImGui::BulletText("Calha Steel Deck: w_fundo = %.1f mm (Necessário: %.1f mm) %s", rel.conectores.largura_deck_disp_mm, rel.conectores.largura_deck_nec_mm, rel.conectores.nervura_deck_atende ? "[OK]" : "[COLISÃO]");
+                ImGui::Text("QRd = %.2f kN por conector", kc.QRd_kN);
+                ImGui::SameLine();
+                ImGui::TextDisabled("(Rg = %.2f · Rp = %.2f; %s)", kc.Rg, kc.Rp,
+                    (kc.QRd2_aco_kN <= kc.QRd1_concreto_kN) ? "governa o aço do pino" : "governa o concreto");
+                ImGui::TextColored(kc.grau_interacao_atende ? corOk : corFalha, "η = %.0f %% (mínimo %.0f %%)  ·  %d conectores no vão",
+                    kc.grau_interacao_eta * 100.0, kc.grau_interacao_minimo * 100.0, kc.n_total_adotado);
+                if (!kc.grau_interacao_atende) {
+                    aviso(fmt("Use ao menos %d conectores por meio vão (%s).", kc.n_semi_vao_minimo,
+                        deck_perp ? "diminua k ou aumente os pinos por nervura" : "diminua s ou aumente os pinos por seção"));
                 }
                 ImGui::EndTabItem();
             }
 
-            // ABA 4: VÃO E CARGAS
-            if (ImGui::BeginTabItem("Vão & Cargas")) {
+            // ABA 5: VÃO E CARGAS
+            if (ImGui::BeginTabItem("Vão e cargas")) {
                 ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Geometria do Piso:");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Vão da Viga L (mm)", &cfg.geometria.L_vao_mm, 500.0, 1000.0, "%.0f");
-                ImGui::Checkbox("Construção Escorada", &cfg.geometria.escorada);
-                {
-                    // L.6.3.2 a) (2024): fôrma ligada ao perfil não escorado o contém lateralmente.
-                    const bool contida_forma = faseConstrucaoContidaPelaForma(cfg);
-                    ImGui::BeginDisabled(contida_forma);
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Comprimento Destravado Lb (mm)", &cfg.geometria.Lb_mm, 250.0, 500.0, "%.0f");
-                    ImGui::EndDisabled();
-                    if (contida_forma) {
-                        ImGui::TextDisabled("FLT dispensada (L.6.3.2 a): fôrma de aço ligada ao perfil");
-                        ImGui::TextDisabled("o contém lateralmente na concretagem. Lb não é usado.");
-                    } else if (laje_idx == 1 && cfg.norma == NormaEdicao::NBR8800_2008) {
-                        ImGui::TextDisabled("A NBR 8800:2008 não prevê contenção pela fôrma: informe o Lb.");
-                    }
+                campo("Vão L (mm)", &cfg.geometria.L_vao_mm, 500.0, 1000.0, "%.0f");
+                campo("Distância à viga vizinha, esq. (mm)", &cfg.geometria.dist_esq_mm, 100.0, 500.0, "%.0f");
+                campo("Distância à viga vizinha, dir. (mm)", &cfg.geometria.dist_dir_mm, 100.0, 500.0, "%.0f");
+                ImGui::Checkbox("Construção escorada", &cfg.geometria.escorada);
+                if (cfg.geometria.escorada) {
+                    ImGui::TextDisabled("Escorada: sem verificação do perfil isolado nem da tensão em serviço (%s).",
+                        ed2024 ? "L.2.3.2" : "O.2.3.2");
+                } else if (faseConstrucaoContidaPelaForma(cfg)) {
+                    ImGui::TextDisabled("Lb: perfil contido pela fôrma na concretagem (L.2.3.2-a).");
+                } else {
+                    campo("Comprimento destravado Lb (mm)", &cfg.geometria.Lb_mm, 250.0, 500.0, "%.0f");
                 }
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Distância viga esquerda (mm)", &cfg.geometria.dist_esq_mm, 100.0, 500.0, "%.0f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Distância viga direita (mm)", &cfg.geometria.dist_dir_mm, 100.0, 500.0, "%.0f");
 
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-
-                const char* modos_cargas[] = {
-                    "Automático: g1 e q1 pela ferramenta; g2 e q2 informados",
-                    "Manual: g1, q1, g2 e q2 lineares (comparações)"
-                };
-                ImGui::Text("Entrada das Ações:");
+                titulo("Ações");
+                const char* modos_cargas[] = { "Automáticas (g2 e q2 por área de piso)", "Manuais (g1, q1, g2 e q2 em kN/m)" };
                 ImGui::SetNextItemWidth(-1.0f);
-                ImGui::Combo("##ModoCargasCombo", &modo_cargas, modos_cargas, 2);
-                ImGui::Spacing();
+                ImGui::Combo("##ModoCargas", &modo_cargas, modos_cargas, 2);
 
                 if (modo_cargas == 0) {
-                    // ---- Parcelas que dependem do projeto: informadas pelo usuário ----
-                    ImGui::TextColored(ImVec4(0.2f, 0.8f, 0.4f, 1.0f), "Informado pelo usuário (por área de piso):");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("g2: permanentes após a cura (kN/m²)", &entradas_cargas.g2_kN_m2, 0.05, 0.25, "%.2f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("g2: parede sobre a viga (kN/m)", &entradas_cargas.g2_linear_kN_m, 0.5, 1.0, "%.2f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("q2: uso + divisórias (kN/m²)", &entradas_cargas.q2_kN_m2, 0.25, 0.5, "%.2f");
-
+                    campo("g2 após a cura (kN/m²)", &entradas_cargas.g2_kN_m2, 0.05, 0.25, "%.2f");
+                    campo("g2 de parede sobre a viga (kN/m)", &entradas_cargas.g2_linear_kN_m, 0.5, 1.0, "%.2f");
+                    campo("q2 de uso (kN/m²)", &entradas_cargas.q2_kN_m2, 0.25, 0.5, "%.2f");
                     const char* categorias[] = {
                         "Residencial (ψ1 = 0,4; ψ2 = 0,3)",
                         "Comercial, escritórios, público (ψ1 = 0,6; ψ2 = 0,4)",
@@ -1072,14 +903,15 @@ int main() {
                     };
                     const char codigos[] = { 'R', 'C', 'A' };
                     int cat_idx = (entradas_cargas.categoria_psi == 'R') ? 0 : (entradas_cargas.categoria_psi == 'A') ? 2 : 1;
-                    ImGui::Text("Categoria do uso (NBR 8800, Tabela 2):");
                     ImGui::SetNextItemWidth(-1.0f);
-                    if (ImGui::Combo("##CategoriaPsiCombo", &cat_idx, categorias, 3)) entradas_cargas.categoria_psi = codigos[cat_idx];
+                    if (ImGui::Combo("##CategoriaPsi", &cat_idx, categorias, 3)) entradas_cargas.categoria_psi = codigos[cat_idx];
 
-                    // Ajudante opcional: só preenche os três campos acima
-                    if (ImGui::CollapsingHeader("Ajuda: compor g2 e q2 pela NBR 6120:2019")) {
-                        auto combo_tabela = [](const char* rotulo, const char* id, int* idx, const std::vector<const char*>& nomes) {
-                            ImGui::Text("%s", rotulo);
+                    const auto r = cargas::calcular_cargas_viga(cfg, entradas_cargas);
+                    cargas::aplicar_cargas(cfg, r);
+                    ImGui::TextDisabled("Na viga: g1 = %.2f · q1 = %.2f · g2 = %.2f · q2 = %.2f kN/m", r.g1_kN_m, r.q1_kN_m, r.g2_kN_m, r.q2_kN_m);
+
+                    if (ImGui::CollapsingHeader("Compor g2 e q2 pela NBR 6120")) {
+                        auto combo_tabela = [](const char* id, int* idx, const std::vector<const char*>& nomes) {
                             ImGui::SetNextItemWidth(-1.0f);
                             ImGui::Combo(id, idx, nomes.data(), (int)nomes.size());
                         };
@@ -1095,201 +927,172 @@ int main() {
                         static const auto nomes_insts = nomes_de(nbr6120::obter_tabela_instalacoes());
                         static const auto nomes_paredes = nomes_de(nbr6120::obter_tabela_paredes());
 
-                        combo_tabela("Uso e ocupação (Tabela 10):", "##OcupacaoCombo", &assist_cfg.idx_ocupacao, nomes_ocups);
+                        ImGui::TextDisabled("Uso, divisórias, revestimento, forro, instalações e parede");
+                        combo_tabela("##Ocupacao", &assist_cfg.idx_ocupacao, nomes_ocups);
                         if (assist_cfg.idx_ocupacao == (int)nomes_ocups.size() - 1) {
-                            ImGui::SetNextItemWidth(input_w);
-                            ImGui::InputDouble("Carga de uso (kN/m²)", &assist_cfg.q_custom_kN_m2, 0.5, 1.0, "%.2f");
+                            campo("Carga de uso (kN/m²)", &assist_cfg.q_custom_kN_m2, 0.5, 1.0, "%.2f");
                         }
-                        combo_tabela("Divisórias sem posição definida (Tabela 11):", "##DivisoriaCombo", &assist_cfg.idx_divisoria, nomes_divs);
-                        combo_tabela("Revestimento do piso (Tabela 4):", "##RevestimentoCombo", &assist_cfg.idx_revestimento, nomes_revs);
-                        combo_tabela("Forro (Tabela 8):", "##ForroCombo", &assist_cfg.idx_forro, nomes_forros);
-                        combo_tabela("Instalações suspensas (Tabela 8):", "##InstalacaoCombo", &assist_cfg.idx_instalacao, nomes_insts);
-                        combo_tabela("Parede apoiada sobre a viga (Tabelas 2 e 3):", "##ParedeCombo", &assist_cfg.idx_parede, nomes_paredes);
-                        if (assist_cfg.idx_parede > 0) {
-                            ImGui::SetNextItemWidth(input_w);
-                            ImGui::InputDouble("Altura da parede (m)", &assist_cfg.altura_parede_m, 0.1, 0.5, "%.2f");
-                        }
+                        combo_tabela("##Divisoria", &assist_cfg.idx_divisoria, nomes_divs);
+                        combo_tabela("##Revestimento", &assist_cfg.idx_revestimento, nomes_revs);
+                        combo_tabela("##Forro", &assist_cfg.idx_forro, nomes_forros);
+                        combo_tabela("##Instalacao", &assist_cfg.idx_instalacao, nomes_insts);
+                        combo_tabela("##Parede", &assist_cfg.idx_parede, nomes_paredes);
+                        if (assist_cfg.idx_parede > 0) campo("Altura da parede (m)", &assist_cfg.altura_parede_m, 0.1, 0.5, "%.2f");
 
                         const auto comp = nbr6120::compor_g2_q2_nbr6120(assist_cfg);
-                        ImGui::BulletText("g2 = %.2f kN/m² | parede = %.2f kN/m | q2 = %.2f kN/m² (cat. %c)",
-                            comp.g2_kN_m2, comp.g2_linear_kN_m, comp.q2_kN_m2, comp.categoria_psi);
-                        if (ImGui::Button("Usar estes valores")) {
+                        if (ImGui::Button(fmt("Usar g2 = %.2f, parede = %.2f, q2 = %.2f", comp.g2_kN_m2, comp.g2_linear_kN_m, comp.q2_kN_m2).c_str())) {
                             entradas_cargas.g2_kN_m2 = comp.g2_kN_m2;
                             entradas_cargas.g2_linear_kN_m = comp.g2_linear_kN_m;
                             entradas_cargas.q2_kN_m2 = comp.q2_kN_m2;
                             entradas_cargas.categoria_psi = comp.categoria_psi;
                         }
                     }
-
-                    // ---- Parcelas que decorrem da geometria: calculadas pela ferramenta ----
-                    ImGui::Spacing();
-                    ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Calculado pela ferramenta:");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Sobrecarga de construção (kN/m²)", &entradas_cargas.q_construcao_kN_m2, 0.25, 0.5, "%.2f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Peso específico do concreto (kN/m³)", &entradas_cargas.gama_concreto_kN_m3, 0.5, 1.0, "%.1f");
-
-                    const auto r = cargas::calcular_cargas_viga(cfg, entradas_cargas);
-                    cargas::aplicar_cargas(cfg, r);
-                    ImGui::BulletText("b_inf = %.2f m (média das distâncias às vigas adjacentes)", r.binf_m);
-                    ImGui::BulletText("Concreto: %.4f m³/m² x %.1f kN/m³ = %.3f kN/m² -> %.3f kN/m",
-                        r.consumo_concreto_m3_m2, entradas_cargas.gama_concreto_kN_m3, r.g_concreto_kN_m2, r.g_concreto_kN_m);
-                    if (cfg.laje.tipo == LAJE_STEEL_DECK) {
-                        ImGui::BulletText("Fôrma: %.2f kg/m² (%s) -> %.3f kN/m", r.peso_forma_kg_m2,
-                            r.forma_de_catalogo ? "catálogo Metform" : "interpolado pela espessura", r.g_forma_kN_m);
+                    if (ImGui::CollapsingHeader("Fase de construção e composição de g1")) {
+                        campo("Sobrecarga de construção (kN/m²)", &entradas_cargas.q_construcao_kN_m2, 0.25, 0.5, "%.2f");
+                        campo("Peso específico do concreto (kN/m³)", &entradas_cargas.gama_concreto_kN_m3, 0.5, 1.0, "%.1f");
+                        ImGui::TextDisabled("Largura de influência %.2f m", r.binf_m);
+                        ImGui::TextDisabled("Concreto %.2f + fôrma %.2f + perfil %.2f = g1 %.2f kN/m",
+                            r.g_concreto_kN_m, eh_deck ? r.g_forma_kN_m : 0.0, r.g_perfil_kN_m, r.g1_kN_m);
                     }
-                    ImGui::BulletText("Perfil: %.1f kg/m (%s) -> %.3f kN/m", r.massa_perfil_kg_m,
-                        r.massa_perfil_de_catalogo ? "catálogo" : "estimado por Ag x 7850", r.g_perfil_kN_m);
-                    ImGui::BulletText("g1 = %.3f | q1 = %.3f | g2 = %.3f | q2 = %.3f kN/m",
-                        r.g1_kN_m, r.q1_kN_m, r.g2_kN_m, r.q2_kN_m);
                 } else {
-                    ImGui::TextColored(ImVec4(0.9f, 0.7f, 0.2f, 1.0f), "Ações Lineares Diretas (kN/m):");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Permanente Fase 1 g1 (kN/m)", &cfg.acoes.g1_kN_m, 0.5, 1.0, "%.3f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Variável Construção q1 (kN/m)", &cfg.acoes.q1_kN_m, 0.5, 1.0, "%.3f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Permanente Fase 2 g2 (kN/m)", &cfg.acoes.g2_kN_m, 0.5, 1.0, "%.3f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Variável de Uso q2 (kN/m)", &cfg.acoes.q2_kN_m, 0.5, 1.0, "%.3f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Fator psi1", &cfg.acoes.psi1, 0.05, 0.1, "%.2f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Fator psi2", &cfg.acoes.psi2, 0.05, 0.1, "%.2f");
+                    ImGui::TextDisabled("Ao voltar para automáticas, as cargas são recalculadas.");
+                    campo("g1 na construção (kN/m)", &cfg.acoes.g1_kN_m, 0.5, 1.0, "%.3f");
+                    campo("q1 na construção (kN/m)", &cfg.acoes.q1_kN_m, 0.5, 1.0, "%.3f");
+                    campo("g2 após a cura (kN/m)", &cfg.acoes.g2_kN_m, 0.5, 1.0, "%.3f");
+                    campo("q2 de uso (kN/m)", &cfg.acoes.q2_kN_m, 0.5, 1.0, "%.3f");
+                    campo("ψ1", &cfg.acoes.psi1, 0.05, 0.1, "%.2f");
+                    campo("ψ2", &cfg.acoes.psi2, 0.05, 0.1, "%.2f");
                 }
 
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Coeficientes de Ponderação (Tabela 1):");
-                if (modo_cargas == 0) {
-                    // g1 = concreto moldado no local + aço (perfil e fôrma), ponderados separadamente
-                    ImGui::BulletText("γg de g1 na construção = %.3f (concreto 1,25; aço 1,15)", cfg.acoes.gamma_g1);
-                    ImGui::BulletText("γg de g1 na combinação normal = %.3f (concreto 1,35; aço 1,25)", cfg.acoes.gamma_g1_fase2);
-                } else {
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γg de g1 na construção", &cfg.acoes.gamma_g1, 0.05, 0.1, "%.3f");
-                    ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γg de g1 (combinação normal)", &cfg.acoes.gamma_g1_fase2, 0.05, 0.1, "%.3f");
+                if (ImGui::CollapsingHeader("Coeficientes de ponderação")) {
+                    if (modo_cargas == 0) {
+                        ImGui::TextDisabled("γg de g1: %.3f na construção, %.3f na combinação normal", cfg.acoes.gamma_g1, cfg.acoes.gamma_g1_fase2);
+                    } else {
+                        campo("γg de g1 na construção", &cfg.acoes.gamma_g1, 0.05, 0.1, "%.3f");
+                        campo("γg de g1 na combinação normal", &cfg.acoes.gamma_g1_fase2, 0.05, 0.1, "%.3f");
+                    }
+                    campo("γq da sobrecarga de construção", &cfg.acoes.gamma_q1, 0.05, 0.1, "%.3f");
+                    campo("γg de g2", &cfg.acoes.gamma_g2, 0.05, 0.1, "%.3f");
+                    campo("γq de q2", &cfg.acoes.gamma_q2, 0.05, 0.1, "%.3f");
                 }
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γq da sobrecarga de construção", &cfg.acoes.gamma_q1, 0.05, 0.1, "%.3f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γg de g2 (combinação normal)", &cfg.acoes.gamma_g2, 0.05, 0.1, "%.3f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("γq de q2 (combinação normal)", &cfg.acoes.gamma_q2, 0.05, 0.1, "%.3f");
-                ImGui::EndTabItem();
-            }
 
-            // ABA 5: ESTADOS-LIMITES DE SERVIÇO (FLECHAS)
-            if (ImGui::BeginTabItem("ELS")) {
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.3f, 0.7f, 1.0f, 1.0f), "Deslocamentos (Anexo B e L.1.2):");
-                const char* combos[] = { "Quase permanente (ψ2)", "Frequente (ψ1)", "Rara (1,0)" };
-                int combo_max = static_cast<int>(cfg.acoes.combinacao_flecha_max);
-                int combo_dano = static_cast<int>(cfg.acoes.combinacao_flecha_dano);
-                ImGui::SetNextItemWidth(input_w * 1.6f);
-                if (ImGui::Combo("Combinação de δmax", &combo_max, combos, 3)) cfg.acoes.combinacao_flecha_max = static_cast<CombinacaoServico>(combo_max);
-                ImGui::SetNextItemWidth(input_w * 1.6f);
-                if (ImGui::Combo("Combinação de δ2+δ3", &combo_dano, combos, 3)) cfg.acoes.combinacao_flecha_dano = static_cast<CombinacaoServico>(combo_dano);
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Limite L / ...", &cfg.acoes.denominador_limite_flecha, 10.0, 50.0, "%.0f");
-                ImGui::SetNextItemWidth(input_w); ImGui::InputDouble("Contraflecha (mm)", &cfg.acoes.contraflecha_mm, 1.0, 5.0, "%.1f");
-                ImGui::Checkbox("Alvenaria solidarizada à viga (δ2+δ3 ≤ 15 mm)", &cfg.acoes.alvenaria_solidarizada);
-                ImGui::BulletText("δg1 = %.1f mm | δ1 = %.1f | δ2 = %.1f | δ3 = %.1f mm",
-                    rel.flechas.flecha_g1_mm, rel.flechas.flecha_perm_curta_mm,
-                    rel.flechas.flecha_longa_duracao_mm, rel.flechas.flecha_var_max_mm);
-                ImGui::BulletText("δmax = %.1f mm (lim. %.1f) | δ2+δ3 = %.1f mm (lim. %.1f)",
-                    rel.flechas.flecha_total_mm, rel.flechas.limite_total_mm,
-                    rel.flechas.flecha_dano_mm, rel.flechas.limite_dano_mm);
-                ImGui::BulletText("Contraflecha sugerida: %.0f mm", rel.flechas.contraflecha_sugerida_mm);
+                if (ImGui::CollapsingHeader("Flechas")) {
+                    campo("Limite de δmáx: L /", &cfg.acoes.denominador_limite_flecha, 10.0, 50.0, "%.0f");
+                    campo("Contraflecha (mm)", &cfg.acoes.contraflecha_mm, 1.0, 5.0, "%.0f");
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("sugerida %.0f mm", rel.flechas.contraflecha_sugerida_mm);
+                    ImGui::Checkbox("Alvenaria solidarizada à viga (δ2 + δ3 ≤ 15 mm)", &cfg.acoes.alvenaria_solidarizada);
+                    const char* combos[] = { "Quase permanente", "Frequente", "Rara" };
+                    int combo_max = static_cast<int>(cfg.acoes.combinacao_flecha_max);
+                    int combo_dano = static_cast<int>(cfg.acoes.combinacao_flecha_dano);
+                    ImGui::SetNextItemWidth(input_w * 1.4f);
+                    if (ImGui::Combo("Combinação de δmáx", &combo_max, combos, 3)) cfg.acoes.combinacao_flecha_max = static_cast<CombinacaoServico>(combo_max);
+                    ImGui::SetNextItemWidth(input_w * 1.4f);
+                    if (ImGui::Combo("Combinação de δ2 + δ3", &combo_dano, combos, 3)) cfg.acoes.combinacao_flecha_dano = static_cast<CombinacaoServico>(combo_dano);
+                }
                 ImGui::EndTabItem();
             }
 
             ImGui::EndTabBar();
         }
-
         ImGui::End();
 
         // --------------------------------------------------------------------
-        // PAINEL INFERIOR DIREITO: RESULTADOS CONSOLIDADOS (DASHBOARD)
+        // PAINEL INFERIOR DIREITO: RESULTADOS
         // --------------------------------------------------------------------
         ImGui::SetNextWindowPos(ImVec2(painel_dir_x, tabela_y), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(painel_dir_w, tabela_h), ImGuiCond_Always);
-        ImGui::Begin("Diagnóstico Consolidado ELU & ELS (Verificador)", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
+        ImGui::Begin("Resultados", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
 
-        if (ImGui::BeginTable("KpiTable", 4, ImGuiTableFlags_None)) {
-            ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Momento", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Conexao", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Flecha", ImGuiTableColumnFlags_WidthStretch);
-
+        if (ImGui::BeginTable("Resumo", 4)) {
             ImGui::TableNextRow();
-
             ImGui::TableSetColumnIndex(0);
-            ImVec4 corAprovado  = tema_escuro ? ImVec4(0.20f, 0.85f, 0.35f, 1.0f) : ImVec4(0.08f, 0.58f, 0.20f, 1.0f);
-            ImVec4 corReprovado = tema_escuro ? ImVec4(1.00f, 0.25f, 0.25f, 1.0f) : ImVec4(0.85f, 0.15f, 0.15f, 1.0f);
-            ImVec4 corMomento   = tema_escuro ? ImVec4(0.30f, 0.70f, 1.00f, 1.0f) : ImVec4(0.10f, 0.40f, 0.85f, 1.0f);
-
-            if (rel.aprovado_global) {
-                ImGui::TextColored(corAprovado, "STATUS GERAL:");
-                ImGui::TextColored(corAprovado, "APROVADO");
-            } else {
-                ImGui::TextColored(corReprovado, "STATUS GERAL:");
-                ImGui::TextColored(corReprovado, "NÃO ATENDE");
-            }
-
+            ImGui::TextDisabled("Situação");
+            ImGui::TextColored(rel.aprovado_global ? corOk : corFalha, rel.aprovado_global ? "ATENDE" : "NÃO ATENDE");
             ImGui::TableSetColumnIndex(1);
-            ImGui::Text("Momento Misto:");
-            ImGui::TextColored(corMomento, "%.1f / %.1f kNm", rel.fase2.MSd2_kNm, rel.fase2.momento_misto.MRd_VM_kNm);
-
+            ImGui::TextDisabled("Momento");
+            ImGui::TextColored(rel.fase2.aprovado_flexao ? corSecao : corFalha, "%.1f / %.1f kN·m", rel.fase2.MSd2_kNm, mom.MRd_VM_kNm);
             ImGui::TableSetColumnIndex(2);
-            ImGui::Text("Conexão Studs:");
-            ImVec4 corConn = (rel.conectores.grau_interacao_atende) ? corAprovado : corReprovado;
-            ImGui::TextColored(corConn, "eta = %.0f %% (%d pinos)", rel.conectores.grau_interacao_eta * 100.0f, rel.conectores.n_total_adotado);
-
+            ImGui::TextDisabled("Conexão");
+            ImGui::TextColored(kc.grau_interacao_atende ? corOk : corFalha, "η = %.0f %% (%d pinos)", kc.grau_interacao_eta * 100.0, kc.n_total_adotado);
             ImGui::TableSetColumnIndex(3);
-            ImGui::Text("Flecha Serviço:");
-            ImVec4 corFlecha = (rel.flechas.aprovado_flecha) ? corAprovado : corReprovado;
-            double razao_L = (rel.flechas.flecha_total_mm > 0.05) ? (cfg.geometria.L_vao_mm / rel.flechas.flecha_total_mm) : 9999.0;
-            ImGui::TextColored(corFlecha, "%.1f mm (L/%.0f)", rel.flechas.flecha_total_mm, razao_L);
-
+            ImGui::TextDisabled("Flecha");
+            const double razao_L = (rel.flechas.flecha_total_mm > 0.05) ? (cfg.geometria.L_vao_mm / rel.flechas.flecha_total_mm) : 9999.0;
+            ImGui::TextColored(rel.flechas.aprovado_flecha ? corOk : corFalha, "%.1f mm (L/%.0f)", rel.flechas.flecha_total_mm, razao_L);
             ImGui::EndTable();
         }
 
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
+        if (ImGui::BeginTabBar("AbasResultados")) {
+            if (ImGui::BeginTabItem("Verificações")) {
+                const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
+                if (ImGui::BeginTable("TabelaVerificacoes", 4, flags)) {
+                    ImGui::TableSetupScrollFreeze(0, 1);
+                    ImGui::TableSetupColumn("Verificação", ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("Valor", ImGuiTableColumnFlags_WidthFixed, 115.0f);
+                    ImGui::TableSetupColumn("Limite", ImGuiTableColumnFlags_WidthFixed, 125.0f);
+                    ImGui::TableSetupColumn("Utilização", ImGuiTableColumnFlags_WidthFixed, 115.0f);
+                    ImGui::TableHeadersRow();
 
-        if (ImGui::BeginTable("TabelaSintese", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
-            ImGui::TableSetupColumn("Item Verificado", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Solicitante", ImGuiTableColumnFlags_WidthFixed, 120.0f);
-            ImGui::TableSetupColumn("Resistente / Limite", ImGuiTableColumnFlags_WidthFixed, 150.0f);
-            ImGui::TableSetupColumn("Utilização", ImGuiTableColumnFlags_WidthFixed, 120.0f);
-            ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 70.0f);
-            ImGui::TableHeadersRow();
+                    for (const auto& item : rel.itens) {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::AlignTextToFramePadding();
+                        if (item.aprovado) ImGui::Text("%s", item.item.c_str());
+                        else ImGui::TextColored(corFalha, "%s", item.item.c_str());
+                        if (!item.descricao.empty()) ImGui::SetItemTooltip("%s", item.descricao.c_str());
 
-            for (const auto& item : rel.itens) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::Text("%s", item.item.c_str());
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::Text("%s", valor_com_unidade(item.solicitante, item.unidade).c_str());
+                        ImGui::TableSetColumnIndex(2);
+                        ImGui::AlignTextToFramePadding();
+                        if (item.unidade.empty()) ImGui::Text("—");
+                        else ImGui::Text("%s %s", item.limite_minimo ? "≥" : "≤", valor_com_unidade(item.resistente, item.unidade).c_str());
 
-                ImGui::TableSetColumnIndex(1);
-                ImGui::Text("%.2f %s", item.solicitante, item.unidade.c_str());
-
-                ImGui::TableSetColumnIndex(2);
-                ImGui::Text("%.2f %s", item.resistente, item.unidade.c_str());
-
-                ImGui::TableSetColumnIndex(3);
-                float prog = (float)item.taxa_utilizacao;
-                ImVec4 corBarra;
-                if (tema_escuro) {
-                    corBarra = (prog <= 0.75f) ? ImVec4(0.20f, 0.85f, 0.35f, 1.0f)
-                             : ((prog <= 1.00f) ? ImVec4(0.95f, 0.70f, 0.15f, 1.0f)
-                                               : ImVec4(0.95f, 0.25f, 0.25f, 1.0f));
-                } else {
-                    corBarra = (prog <= 0.75f) ? ImVec4(0.10f, 0.60f, 0.22f, 1.0f)
-                             : ((prog <= 1.00f) ? ImVec4(0.85f, 0.50f, 0.05f, 1.0f)
-                                               : ImVec4(0.85f, 0.15f, 0.15f, 1.0f));
+                        // A cor da barra já diz se atende (vermelho = não atende)
+                        ImGui::TableSetColumnIndex(3);
+                        const float prog = (float)item.taxa_utilizacao;
+                        ImVec4 corBarra = (prog <= 0.75f) ? corOk : ((prog <= 1.00f) ? corAviso : corFalha);
+                        if (!item.aprovado) corBarra = corFalha;
+                        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, corBarra);
+                        ImGui::ProgressBar(std::min(prog, 1.0f), ImVec2(-1.0f, ImGui::GetFrameHeight()),
+                            (prog > 9.99f) ? "> 999 %" : fmt("%.0f %%", prog * 100.0f).c_str());
+                        ImGui::PopStyleColor();
+                    }
+                    ImGui::EndTable();
                 }
-                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, corBarra);
-                ImGui::ProgressBar(std::min(prog, 1.0f), ImVec2(110, 18), TextFormat("%.1f %%", prog * 100.0f));
-                ImGui::PopStyleColor();
-
-                ImGui::TableSetColumnIndex(4);
-                ImVec4 corStatus = item.aprovado ? (tema_escuro ? ImVec4(0.20f, 0.85f, 0.35f, 1.0f) : ImVec4(0.08f, 0.58f, 0.20f, 1.0f))
-                                                 : (tema_escuro ? ImVec4(0.95f, 0.25f, 0.25f, 1.0f) : ImVec4(0.85f, 0.15f, 0.15f, 1.0f));
-                ImGui::TextColored(corStatus, item.aprovado ? "OK" : "FALHA");
+                ImGui::EndTabItem();
             }
 
-            ImGui::EndTable();
+            if (ImGui::BeginTabItem("Detalhes")) {
+                ImGui::BeginChild("Detalhes");
+                titulo("Seção mista");
+                if (!mom.secao_compacta) {
+                    ImGui::BulletText("Alma semicompacta (h/tw = %.1f > %.1f): MRd por análise elástica", mom.lbw, mom.lbw_p);
+                } else if (mom.lnp_na_laje) {
+                    ImGui::BulletText("LNP na laje: a = %.1f mm", mom.a_linha_neutra_mm);
+                } else if (mom.a_linha_neutra_mm < cfg.laje.tc_mm - 0.05) {
+                    ImGui::BulletText("Interação parcial: laje comprimida até a = %.1f mm; LNP no perfil a yp = %.1f mm do topo",
+                        mom.a_linha_neutra_mm, mom.y_lnp_mm);
+                } else {
+                    ImGui::BulletText("LNP no perfil a yp = %.1f mm do topo; laje toda comprimida", mom.y_lnp_mm);
+                }
+                ImGui::BulletText("bef = %.0f mm  ·  MRd = %.1f kN·m", rel.fase2.bef_mm, mom.MRd_VM_kNm);
+                if (mom.secao_compacta) {
+                    // Equilíbrio da seção plastificada: Ccd (laje) + Cad (perfil comprimido) = Tad (perfil tracionado)
+                    ImGui::BulletText("Ccd = %.0f kN (laje)  ·  Cad = %.0f kN (perfil comprimido)  ·  Tad = %.0f kN (perfil tracionado)",
+                        mom.Ccd_kN, mom.C_aco_kN, mom.T_aco_kN);
+                    ImGui::TextDisabled("    Ccd + Cad = Tad");
+                }
+                titulo("Conectores");
+                ImGui::BulletText("QRd = %.2f kN por conector  ·  Fhd = %.0f kN", kc.QRd_kN, kc.Fhd_kN);
+                ImGui::BulletText("Por meio vão: %d adotados, %d para interação completa, %d no mínimo",
+                    kc.n_semi_vao_adotado, kc.n_semi_vao_calculado, kc.n_semi_vao_minimo);
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
         }
-
         ImGui::End();
 
         rlImGuiEnd();

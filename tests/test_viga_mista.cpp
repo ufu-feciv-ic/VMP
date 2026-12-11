@@ -3,6 +3,8 @@
 #include "rotinas_nbr8800.h"
 #include "verificador.h"
 #include "catalogo.h"
+#include "estudo_caso.h"
+#include <string>
 #include <cmath>
 
 TEST_CASE("Viga Mista NBR 8800:2024 vs 2008 - Verificador Reutilizando rotinas_nbr8800 e rotinas_vmp")
@@ -204,6 +206,11 @@ TEST_CASE("Diferenciacao por Namespaces nbr8800::v2008 vs nbr8800::v2024")
     double eta_min_2024 = nbr8800::v2024::calcularGrauInteracaoMinimo(perfil, aco, 9000.0, false, 311.9, 607.7);
     ASSERT_PERCENT(eta_min_2008, 0.5186, 0.5);
     ASSERT_PERCENT(eta_min_2024, 0.2800, 0.5);
+    // Le = 15 m, fy = 345 MPa: 2008 não depende do escoramento; 2024 com cp e cr
+    ASSERT_PERCENT(nbr8800::v2008::calcularGrauInteracaoMinimo(perfil, aco, 15000.0, true, 0.0, 0.0), 0.6991, 0.1);
+    ASSERT_PERCENT(nbr8800::v2024::calcularGrauInteracaoMinimo(perfil, aco, 15000.0, true, 100.0, 100.0), 0.7002, 0.1);   // cp = 1,00; cr = 1,00
+    ASSERT_PERCENT(nbr8800::v2024::calcularGrauInteracaoMinimo(perfil, aco, 15000.0, false, 85.0, 100.0), 0.4300, 0.1);  // cp = 0,85; cr = 0,85
+    ASSERT_NEAR(nbr8800::v2008::calcularGrauInteracaoMinimo(perfil, aco, 26000.0, false, 0.0, 0.0), 1.00, 1e-9);        // Le > 25 m
 
     // 5. Normal resistente (Método Q=Qs*Qa em v2008 vs Método da Largura Efetiva Unificado Aef com c1,c2 em v2024)
     PerfilI p_esbelto = perfil;
@@ -381,4 +388,76 @@ TEST_CASE("Conectores - Calibracao com Planilha NBR8800-2024 (Steel Deck ⊥, Gr
     ASSERT_TRUE(rel_k2.conectores.n_linhas_meio_vao == 8); // floor(4500 / 548) = 8
     ASSERT_TRUE(rel_k2.conectores.n_total_adotado == 16);
     ASSERT_TRUE(rel_k2.conectores.alerta_ancoragem_deck); // 548 > 450 mm -> alerta ativado!
+}
+
+TEST_CASE("Limitações da laje com fôrma de aço (O.2.6.1 / L.2.6.1) e itens valor x limite")
+{
+    for (NormaEdicao norma : { NormaEdicao::NBR8800_2008, NormaEdicao::NBR8800_2024 }) {
+        // V1 (MF-75, hF = 75, bF = 137, tc = 65) está no limite de hF e atende às três limitações
+        VigaMistaConfig cfg = estudo_caso_v1::configuracao(norma);
+        auto rel = verificar_viga_mista(cfg);
+        ASSERT_TRUE(rel.conectores.forma_aplicavel);
+        ASSERT_TRUE(rel.conectores.forma_limitacoes_atendem);
+
+        auto falha_com = [&](auto alterar) {
+            VigaMistaConfig c = estudo_caso_v1::configuracao(norma);
+            alterar(c);
+            return verificar_viga_mista(c);
+        };
+        auto r_hF = falha_com([](VigaMistaConfig& c) { c.laje.hF_mm = 80.0; c.conector.h = 130.0; });
+        ASSERT_TRUE(!r_hF.conectores.forma_hF_atende);
+        ASSERT_TRUE(!r_hF.aprovado_global);
+
+        auto r_bF = falha_com([](VigaMistaConfig& c) { c.laje.bF_mm = 45.0; });
+        ASSERT_TRUE(!r_bF.conectores.forma_bF_atende);
+        ASSERT_TRUE(!r_bF.aprovado_global);
+
+        auto r_tc = falha_com([](VigaMistaConfig& c) { c.laje.tc_mm = 45.0; c.conector.h = 115.0; });
+        ASSERT_TRUE(!r_tc.conectores.forma_capa_atende);
+        ASSERT_TRUE(!r_tc.aprovado_global);
+
+        // Laje maciça: as limitações da fôrma não se aplicam
+        auto r_mac = verificar_viga_mista(estudo_caso_v2::configuracao(norma));
+        ASSERT_TRUE(!r_mac.conectores.forma_aplicavel);
+        ASSERT_TRUE(r_mac.conectores.forma_limitacoes_atendem);
+        for (const auto& it : r_mac.itens) ASSERT_TRUE(it.item.rfind("Fôrma:", 0) != 0);
+    }
+
+    // Grau de interação: valor η, limite mínimo ηi, taxa ηi/η (V1 2024: 54,08 % >= 28 %)
+    auto rel = verificar_viga_mista(estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2024));
+    bool achou = false;
+    for (const auto& it : rel.itens) {
+        if (it.item.rfind("Conectores: grau", 0) == 0) {
+            achou = true;
+            ASSERT_TRUE(it.limite_minimo);
+            ASSERT_NEAR(it.solicitante, 54.08, 0.01);
+            ASSERT_NEAR(it.resistente, 28.0, 0.01);
+            ASSERT_NEAR(it.taxa_utilizacao, 0.280 / 0.5408, 1e-3);
+        }
+    }
+    ASSERT_TRUE(achou);
+}
+
+TEST_CASE("Construção escorada dispensa perfil isolado e tensão em serviço (O.2.3.2 / L.2.3.2)") {
+    auto tem_item = [](const RelatorioVigaMista& r, const std::string& prefixo) {
+        for (const auto& it : r.itens) if (it.item.rfind(prefixo, 0) == 0) return true;
+        return false;
+    };
+    for (NormaEdicao norma : {NormaEdicao::NBR8800_2008, NormaEdicao::NBR8800_2024}) {
+        VigaMistaConfig cfg = estudo_caso_v1::configuracao(norma);
+        auto nao_esc = verificar_viga_mista(cfg);
+        ASSERT_TRUE(!nao_esc.fase1.verificacao_dispensada);
+        ASSERT_TRUE(tem_item(nao_esc, "Fase 1:"));
+        ASSERT_TRUE(tem_item(nao_esc, "ELS: tensão"));
+
+        // Vão longo: o perfil isolado não resistiria à concretagem, mas na escorada isso não reprova
+        cfg.geometria.escorada = true;
+        cfg.geometria.L_vao_mm = 15000.0;
+        auto esc = verificar_viga_mista(cfg);
+        ASSERT_TRUE(esc.fase1.verificacao_dispensada);
+        ASSERT_TRUE(esc.fase1.taxa_flexao > 1.0);
+        ASSERT_TRUE(esc.fase1.aprovado_flexao);
+        ASSERT_TRUE(!tem_item(esc, "Fase 1:"));
+        ASSERT_TRUE(!tem_item(esc, "ELS: tensão"));
+    }
 }

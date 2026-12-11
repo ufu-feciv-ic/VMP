@@ -160,9 +160,9 @@ TEST_CASE("Conectores - Rp depende só de emh; limites de espaçamento iguais em
     ASSERT_NEAR(r.Rg, 0.85, 1e-12);
 }
 
-// NBR 8800:2024, L.6.3.2 a): steel deck ligado ao perfil biapoiado não escorado o contém
+// NBR 8800:2024, L.2.3.2 a): steel deck ligado ao perfil biapoiado não escorado o contém
 // lateralmente na concretagem; a FLT é dispensada mesmo com Lb informado. A 2008 não prevê isso.
-TEST_CASE("Fase 1 - FLT dispensada pela fôrma de aço (L.6.3.2 a, só 2024)")
+TEST_CASE("Fase 1 - FLT dispensada pela fôrma de aço (L.2.3.2 a, só 2024)")
 {
     VigaMistaConfig cfg = estudo_caso_v1::configuracao(NormaEdicao::NBR8800_2024);
     cfg.geometria.Lb_mm = 9000.0;   // usuário informa a viga inteira destravada

@@ -24,6 +24,22 @@ double calcularLarguraEfetiva(const GeometriaVigaMista& geo) {
 }
 
 // ============================================================================
+// LIMITAÇÕES DA LAJE COM FÔRMA DE AÇO INCORPORADA (O.2.6.1 / L.2.6.1)
+// ============================================================================
+void verificarLimitacoesForma(const Laje& laje, ResultadoRotinaE& res) {
+    res.forma_aplicavel = (laje.tipo == LAJE_STEEL_DECK);
+    if (!res.forma_aplicavel) {
+        res.forma_hF_atende = res.forma_bF_atende = res.forma_capa_atende = true;
+        res.forma_limitacoes_atendem = true;
+        return;
+    }
+    res.forma_hF_atende = (laje.hF_mm <= res.hF_max_forma_mm + 1e-4);
+    res.forma_bF_atende = (laje.bF_mm >= res.bF_min_forma_mm - 1e-4);
+    res.forma_capa_atende = (laje.tc_mm >= res.capa_min_forma_mm - 1e-4);
+    res.forma_limitacoes_atendem = res.forma_hF_atende && res.forma_bF_atende && res.forma_capa_atende;
+}
+
+// ============================================================================
 // SEÇÃO HOMOGENEIZADA PARA ELS (O.1.2 / L.1.2)
 // ============================================================================
 ResultadoSecaoHomogeneizadaELS calcularSecaoHomogeneizadaELS(
@@ -673,11 +689,10 @@ ResultadoRotinaE calcularConectoresCisalhamento(
             : 1;
 
         if (laje.tipo == LAJE_STEEL_DECK && laje.nervura_paralela) {
-            double hF = std::max(0.0, laje.hF_mm);
+            // O.2.6.3-c: bF >= 50 mm com um pino na seção, mais 4d por pino adicional
             double bF = (laje.bF_mm > 0.0) ? laje.bF_mm : 120.0;
-            double w_fundo = std::max(20.0, bF - 0.40 * hF);
-            res.largura_deck_disp_mm = w_fundo;
-            res.largura_deck_nec_mm = (n_linha - 1) * res.s_transv_min_mm + 2.0 * res.dist_borda_min_mesa_mm;
+            res.largura_deck_disp_mm = bF;
+            res.largura_deck_nec_mm = 50.0 + 4.0 * conector.d * (n_linha - 1);
             res.nervura_deck_atende = (res.largura_deck_disp_mm >= res.largura_deck_nec_mm - 1e-4);
         } else {
             res.largura_deck_disp_mm = perfil.bf;
@@ -686,6 +701,7 @@ ResultadoRotinaE calcularConectoresCisalhamento(
         }
     }
     res.geometria_transversal_atende = res.largura_mesa_atende && res.nervura_deck_atende;
+    verificarLimitacoesForma(laje, res);
 
     return res;
 }
@@ -850,7 +866,7 @@ ResultadoFlechasVM calcularFlechasVM(
 namespace v2024 {
 
 double calcularEtaC(double fck_MPa) {
-    // NBR 8800:2024 item L.5.3.4 / M.4: fator de fragilidade para concretos fck > 40 MPa
+    // NBR 8800:2024 item L.1.3.4 / M.4: fator de fragilidade para concretos fck > 40 MPa
     if (fck_MPa <= 40.0) return 1.00;
     return std::min(1.00, std::cbrt(40.0 / fck_MPa));
 }
@@ -1029,9 +1045,9 @@ ResultadoMomentoPositivoVM calcularMomentoPositivoVM(
     const Concreto& concreto, const Laje& laje,
     double gamma_a1, double gamma_c, double Fhd_conectores_kN
 ) {
-    // NBR 8800:2024 item L.6.3.1 (págs. 202-207):
-    // 1. Inclui coeficiente de fragilidade do concreto eta_c = (40/fck)^(1/3) <= 1.0 (L.5.3.4)
-    // 2. Para alma semicompacta (L.6.3.1.2, pág. 207), limita a compressão na laje a 0.85*eta_c*fcd e usa Wef
+    // NBR 8800:2024 item L.2.3.1 (págs. 202-207):
+    // 1. Inclui coeficiente de fragilidade do concreto eta_c = (40/fck)^(1/3) <= 1.0 (L.1.3.4)
+    // 2. Para alma semicompacta (L.2.3.1.2, pág. 207), limita a compressão na laje a 0.85*eta_c*fcd e usa Wef
     ResultadoMomentoPositivoVM res;
 
     res.lbw = perfil.lbw;
@@ -1055,7 +1071,7 @@ ResultadoMomentoPositivoVM calcularMomentoPositivoVM(
         res.T_aco_kN = Fa_max_kN;
 
         if (!interacao_parcial && res.Cc_max_kN >= res.T_aco_kN) {
-            // Caso (a): LNP na laje de concreto (Interação Completa - NBR 8800:2024 L.6.3.1.1.1-a)
+            // Caso (a): LNP na laje de concreto (Interação Completa - NBR 8800:2024 L.2.3.1.1.1-a)
             res.lnp_na_laje = true;
             res.C_aco_kN = 0.0;
             res.Ccd_kN = res.T_aco_kN;
@@ -1065,7 +1081,7 @@ ResultadoMomentoPositivoVM calcularMomentoPositivoVM(
             res.MRd_VM_kNm = res.T_aco_kN * (perfil.d / 2.0 + laje.hF_mm +
                 laje.tc_mm - res.a_linha_neutra_mm / 2.0) * 1e-3;
         } else {
-            // Caso (b): LNP no perfil com interação completa, ou Caso (c): Interação parcial (L.6.3.1.1.1-b/c)
+            // Caso (b): LNP no perfil com interação completa, ou Caso (c): Interação parcial (L.2.3.1.1.1-b/c)
             res.lnp_na_laje = false;
             res.a_linha_neutra_mm = interacao_parcial
                 ? ((res.Ccd_kN * 1e3) / (0.85 * res.eta_c * fcd * laje.bef_mm))
@@ -1110,7 +1126,7 @@ ResultadoMomentoPositivoVM calcularMomentoPositivoVM(
             res.MRd_VM_kNm = (res.C_aco_kN * (perfil.d - yt - yc) + res.Ccd_kN * braco_conc) * 1e-3;
         }
     } else if (res.lbw <= res.lbw_r) {
-        // Alma semicompacta (NBR 8800:2024 L.6.3.1.2, pág. 207):
+        // Alma semicompacta (NBR 8800:2024 L.2.3.1.2, pág. 207):
         // Tensão de tração na face inferior <= fyd (com Wef para interação parcial) e compressão no topo da laje <= 0.85*fcd
         res.secao_compacta = false;
         res.lnp_na_laje = false;
@@ -1164,9 +1180,9 @@ ResultadoMomentoNegativoVM calcularMomentoNegativoVM(
     const ArmacaoLaje& armacaoLaje, double MSd_neg_kNm, double MSd_pos_kNm,
     double Lv_mm, double a_vigas_mm, double alpha_viga, double gamma_a1, double gamma_c
 ) {
-    // NBR 8800:2024 itens L.6.4 e L.6.5 (págs. 208-215):
-    // 1. Momento plástico negativo da seção transversal (L.6.4.1)
-    // 2. Flambagem Lateral com Distorção (L.6.5.2 a L.6.5.6) com kappa_g, eta_b, semiondas n e Tabela L.1 de Cdist.
+    // NBR 8800:2024 itens L.2.4 e L.2.5 (págs. 208-215):
+    // 1. Momento plástico negativo da seção transversal (L.2.4.1)
+    // 2. Flambagem Lateral com Distorção (L.2.5.2 a L.2.5.6) com kappa_g, eta_b, semiondas n e Tabela L.1 de Cdist.
     ResultadoMomentoNegativoVM res;
 
     auto calcularMRdSecaoNegativa = [&](double g_a1, double f_sd) -> std::pair<bool, double> {
@@ -1226,7 +1242,7 @@ ResultadoMomentoNegativoVM calcularMomentoNegativoVM(
     }
     res.MRd_neg_kNm = mrd_neg_kNm;
 
-    // Momento resistente característico MRk^- (L.6.5.2: coeficientes de ponderação iguais a 1.00)
+    // Momento resistente característico MRk^- (L.2.5.2: coeficientes de ponderação iguais a 1.00)
     auto [ok_k, mrk_neg_kNm] = calcularMRdSecaoNegativa(1.00, armacaoLaje.fsd * 1.15);
     double MRk_neg_Nmm = (ok_k ? mrk_neg_kNm : mrd_neg_kNm) * 1e6;
 
@@ -1248,12 +1264,12 @@ ResultadoMomentoNegativoVM calcularMomentoNegativoVM(
         + perfil.Ag * std::pow(ytr - (perfil.d / 2.0), 2.0)
         + armacaoLaje.Ads * std::pow(perfil.d + laje.hF_mm + laje.tc_mm - armacaoLaje.d_linha_mm - ytr, 2.0);
 
-    // Item L.6.5.5: fator geométrico kappa_g e fator de rigidez rotacional eta_b
+    // Item L.2.5.5: fator geométrico kappa_g e fator de rigidez rotacional eta_b
     double kappa_g = (0.31 + 0.69 * std::pow(0.05, y_bar / h0)) * (Ix_mista / perfil.Ix);
     double Iaf_y = std::pow(perfil.bf, 3.0) * perfil.tf / 12.0;
     double eta_b = std::sqrt((kr * std::pow(Lv_mm, 4.0)) / (aco.E_MPa * Iaf_y * h0 * h0));
 
-    // Item L.6.5.6: número de semiondas n
+    // Item L.2.5.6: número de semiondas n
     double n_id = std::sqrt(eta_b) / PI;
     int n1 = std::max(1, static_cast<int>(std::floor(n_id)));
     int n2 = n1 + 1;
@@ -1263,12 +1279,12 @@ ResultadoMomentoNegativoVM calcularMomentoNegativoVM(
     double Cdist = calcularCdist2024(psi);
     double G_MPa = (aco.G_MPa > 0.0) ? aco.G_MPa : 77000.0;
 
-    // Item L.6.5.5: Momento crítico Mcr
+    // Item L.2.5.5: Momento crítico Mcr
     double termo_ondas = std::pow(n_ondas * PI, 2.0) + std::pow(eta_b / (n_ondas * PI), 2.0);
     double Mcr_Nmm = Cdist * (kappa_g / h0) *
         ((G_MPa * perfil.It) + ((aco.E_MPa * Iaf_y * h0 * h0) / (Lv_mm * Lv_mm)) * termo_ondas);
 
-    // Item L.6.5.2: lambda_dist = sqrt(MRk^- / Mcr)
+    // Item L.2.5.2: lambda_dist = sqrt(MRk^- / Mcr)
     double lb_dist = std::sqrt(MRk_neg_Nmm / std::max(1.0, Mcr_Nmm));
     double X_dist = 1.0;
     if (lb_dist <= 0.4) X_dist = 1.0;
@@ -1502,6 +1518,7 @@ ResultadoRotinaE calcularConectoresCisalhamento(
         }
     }
     res.geometria_transversal_atende = res.largura_mesa_atende && res.nervura_deck_atende;
+    verificarLimitacoesForma(laje, res);
 
     return res;
 }
