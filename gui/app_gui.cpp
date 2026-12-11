@@ -289,7 +289,8 @@ void desenhar_secao_viga_mista(
     float canvas_base_y,
     float canvas_largura,
     Font font,
-    bool tema_escuro
+    bool tema_escuro,
+    int modo  // 0 = seção; 1 = forças; 2 = deformações; 3 = tensões (diagrama ao lado do corte)
 ) {
     const auto& p = cfg.perfil;
     if (p.d <= 0.0 || p.bf <= 0.0) return;
@@ -305,10 +306,14 @@ void desenhar_secao_viga_mista(
     Color corComprimido = Fade(corLN, tema_escuro ? 0.28f : 0.22f);
 
     const float area_x0 = canvas_x + 12.0f;
-    const float area_x1 = canvas_x + canvas_largura - 12.0f;
+    const float area_total_x1 = canvas_x + canvas_largura - 12.0f;
+    const bool com_diagrama = (modo > 0);
+    // Com diagrama, o corte ocupa a parte esquerda e o diagrama fica à direita, na mesma escala vertical
+    const float area_x1 = com_diagrama ? area_x0 + (area_total_x1 - area_x0) * 0.38f : area_total_x1;
     const float centro_x = (area_x0 + area_x1) * 0.5f;
 
-    const float y_min_desenho = canvas_topo_y + 38.0f + 40.0f;
+    // Topo: no modo diagrama sobra espaço para o rótulo de tensão do concreto e "compressão / tração"
+    const float y_min_desenho = canvas_topo_y + 38.0f + ((modo > 0) ? 52.0f : 22.0f);
     const float y_max_desenho = canvas_base_y - 40.0f;
     float h_disp = std::max(120.0f, y_max_desenho - y_min_desenho);
 
@@ -318,15 +323,17 @@ void desenhar_secao_viga_mista(
     float H_fisica = (float)p.d + hF_real + tc_real;
     if (H_fisica <= 0.0f) H_fisica = 500.0f;
 
-    const float max_w_livre = std::max(160.0f, (area_x1 - area_x0) - 240.0f);
+    const float max_w_livre = com_diagrama ? std::max(120.0f, (area_x1 - area_x0) - 40.0f)
+                                           : std::max(160.0f, (area_x1 - area_x0) - 240.0f);
 
     float W_fisica = (float)rel.fase2.bef_mm;
     if (W_fisica <= 0.0f) W_fisica = 1500.0f;
     float W_visual_fisica = std::min(W_fisica, (float)p.d * 3.8f);
     if (W_visual_fisica < (float)p.bf * 2.4f) W_visual_fisica = std::min(W_fisica, (float)p.bf * 2.4f);
+    if (com_diagrama) W_visual_fisica = std::min(W_fisica, (float)p.bf * 2.6f);
 
     float escala = std::min(h_disp / H_fisica, max_w_livre / W_visual_fisica);
-    escala = std::clamp(escala, 0.12f, 0.40f);
+    escala = std::clamp(escala, 0.12f, 0.60f);
 
     const float d  = (float)p.d * escala;
     const float bf = (float)p.bf * escala;
@@ -401,6 +408,7 @@ void desenhar_secao_viga_mista(
     const float x_linha_esq = x_esq_laje - 14.0f;
     const float x_linha_dir = x_dir_laje + 14.0f;
     auto rotulo_linha = [&](const std::string& txt, float y) {
+        if (com_diagrama) return;  // no modo diagrama os rótulos ficam à direita do diagrama
         desenhar_texto_nitido(font, txt.c_str(), x_linha_dir + 4.0f, y - 8.0f, 16.0f, corLN);
     };
 
@@ -472,21 +480,190 @@ void desenhar_secao_viga_mista(
         if (borda) DrawRectangleLines((int)x, (int)y, (int)w + 14, 22, GetColor(0xCBD5E1FF));
         desenhar_texto_nitido(font, txt.c_str(), x + 7.0f, y + 3.0f, 16.0f, texto);
     };
-    std::string txt_laje;
-    if (!eh_deck) {
-        txt_laje = fmt("bef = %.0f mm  ·  tc = %.0f mm", rel.fase2.bef_mm, cfg.laje.tc_mm);
-    } else {
-        txt_laje = fmt("bef = %.0f mm  ·  tc = %.0f mm  ·  hF = %.0f mm", rel.fase2.bef_mm, cfg.laje.tc_mm, cfg.laje.hF_mm);
-    }
-    const float w_laje = medir_largura_texto(font, txt_laje.c_str(), 16.0f);
-    pilula(txt_laje, centro_x - w_laje / 2.0f - 7.0f, y_topo_laje - 30.0f,
-        tema_escuro ? Fade(BLACK, 0.70f) : GetColor(0xF1F5F9FF),
-        tema_escuro ? GetColor(0x4ADE80FF) : GetColor(0x15803DFF), !tema_escuro);
-
     const std::string txt_perfil = p.nome;
     const float w_perfil = medir_largura_texto(font, txt_perfil.c_str(), 16.0f);
     pilula(txt_perfil, centro_x - w_perfil / 2.0f - 7.0f, std::min(canvas_base_y - 30.0f, y_base_aco + 8.0f),
         tema_escuro ? Fade(BLACK, 0.70f) : GetColor(0x1E293BFF), WHITE, false);
+
+    if (!com_diagrama) return;
+
+    // 6. Diagramas ao lado do corte (mesma escala vertical; as linhas neutras ficam alinhadas)
+    const Color corTexto = tema_escuro ? GetColor(0xD1D5DBFF) : GetColor(0x1F2937FF);
+    const Color corGuia  = tema_escuro ? GetColor(0x475569FF) : GetColor(0xCBD5E1FF);
+    const Color corComp  = corLN;                                                   // compressão
+    const Color corTrac  = tema_escuro ? GetColor(0x60A5FAFF) : GetColor(0x2563EBFF); // tração
+    const Color corEscorr = tema_escuro ? GetColor(0xFBBF24FF) : GetColor(0xB45309FF);
+    auto texto = [&](const std::string& t, float x, float y, Color c) {
+        desenhar_texto_nitido(font, t.c_str(), x, y, 16.0f, c);
+    };
+    auto texto_dir = [&](const std::string& t, float x_fim, float y, Color c) {  // alinhado à direita
+        texto(t, x_fim - medir_largura_texto(font, t.c_str(), 16.0f), y, c);
+    };
+
+    const float xd0 = x_dir_laje + 50.0f;
+    const float xd1 = area_total_x1 - 130.0f;
+    if (xd1 - xd0 < 120.0f) return;
+
+    if (!mom.secao_compacta) {
+        texto("Alma semicompacta: MRd por análise elástica.", xd0, (y_topo_laje + y_base_aco) * 0.5f - 18.0f, corTexto);
+        texto("Os diagramas plásticos não se aplicam.", xd0, (y_topo_laje + y_base_aco) * 0.5f + 2.0f, corTexto);
+        return;
+    }
+
+    // Profundidade real no perfil (a partir da face superior) -> pixel, com a mesma distorção do desenho
+    auto y_aco = [&](double yr) -> float {
+        const double tfr = std::max(0.1, p.tf), hr = std::max(0.1, p.d - 2.0 * p.tf);
+        if (yr <= tfr) return y_topo_aco + (float)(yr / tfr) * tf;
+        if (yr <= tfr + hr) return y_topo_aco + tf + (float)((yr - tfr) / hr) * h_alma;
+        return y_base_aco - tf + (float)std::min(1.0, (yr - tfr - hr) / tfr) * tf;
+    };
+
+    const bool lnp_laje = mom.lnp_na_laje;
+    const bool parcial = !lnp_laje && (mom.a_linha_neutra_mm < cfg.laje.tc_mm - 0.05);
+    const float y_a = y_topo_laje + std::min(tc, (float)mom.a_linha_neutra_mm * escala);
+    const float y_p = lnp_laje ? y_topo_aco : y_aco(mom.y_lnp_mm);
+
+    // Linhas de referência: faces da laje e do perfil
+    for (float yg : { y_topo_laje, y_crista_deck, y_topo_aco, y_base_aco }) {
+        desenhar_tracejado(x_dir_laje + 6.0f, xd1, yg, 1.0f, Fade(corGuia, 0.6f));
+    }
+    // Rótulos das linhas neutras à direita, empilhados para não sobrepor
+    float y_ultimo_rotulo = -1e9f;
+    auto rotulo_ln = [&](const std::string& t, float y, Color c) {
+        desenhar_tracejado(x_linha_dir, xd1 + 4.0f, y, 1.4f, Fade(c, 0.85f));
+        float yt_txt = std::max(y - 8.0f, y_ultimo_rotulo + 18.0f);
+        texto(t, xd1 + 10.0f, yt_txt, c);
+        y_ultimo_rotulo = yt_txt;
+    };
+    auto rotulos_ln = [&](const char* sufixo_a, const char* sufixo_p) {
+        if (lnp_laje || parcial) rotulo_ln(fmt("a = %.1f mm%s", mom.a_linha_neutra_mm, sufixo_a), y_a, corLN);
+        if (!lnp_laje) rotulo_ln(fmt("yp = %.1f mm%s", mom.y_lnp_mm, sufixo_p), y_p, corLN);
+    };
+    auto nota = [&](const std::string& t) { texto(t, xd0, canvas_base_y - 26.0f, Fade(corTexto, 0.75f)); };
+
+    if (modo == 1) {
+        // ---------- FORÇAS RESULTANTES NA FACE DO CORTE ----------
+        const float x_ax = xd0 + 150.0f;
+        DrawLineEx(Vector2{ x_ax, y_topo_laje - 6.0f }, Vector2{ x_ax, y_base_aco + 6.0f }, 2.5f, corTexto);
+        const double Ccd = mom.Ccd_kN, Cad = mom.C_aco_kN, Tad = mom.T_aco_kN;
+        const double Fmax = std::max({ Ccd, Cad, Tad, 1e-6 });
+        const float Lmax = std::max(40.0f, xd1 - x_ax - 6.0f);
+        auto comp = [&](double F) { return std::max(16.0f, (float)(F / Fmax) * Lmax); };
+        auto seta = [&](float xa, float xb, float y, Color c) {  // da cauda xa para a ponta xb
+            const float dir = (xb >= xa) ? 1.0f : -1.0f;
+            DrawLineEx(Vector2{ xa, y }, Vector2{ xb - dir * 10.0f, y }, 3.0f, c);
+            const Vector2 v1{ xb, y }, v2{ xb - dir * 13.0f, y - 6.5f }, v3{ xb - dir * 13.0f, y + 6.5f };
+            DrawTriangle(v1, v2, v3, c);
+            DrawTriangle(v1, v3, v2, c);
+        };
+        const float y_Ccd = y_topo_laje + (y_a - y_topo_laje) * 0.5f;
+        const float y_Cad = y_aco(mom.yc_mm);
+        const float y_Tad = y_aco(p.d - mom.yt_mm);
+        // Compressões empurram a face do corte; a tração puxa
+        seta(x_ax + comp(Ccd), x_ax, y_Ccd, corComp);
+        texto(fmt("Ccd = %.0f kN", Ccd), x_ax + comp(Ccd) + 8.0f, y_Ccd - 8.0f, corComp);
+        if (Cad > 0.5) {
+            seta(x_ax + comp(Cad), x_ax, y_Cad, corComp);
+            texto(fmt("Cad = %.0f kN", Cad), x_ax + comp(Cad) + 8.0f, std::max(y_Cad - 8.0f, y_Ccd + 12.0f), corComp);
+        }
+        seta(x_ax, x_ax + comp(Tad), y_Tad, corTrac);
+        texto(fmt("Tad = %.0f kN", Tad), x_ax + comp(Tad) + 8.0f, y_Tad - 8.0f, corTrac);
+        // Pontos de aplicação no corte
+        DrawCircleV(Vector2{ centro_x, y_Ccd }, 4.0f, corComp);
+        if (Cad > 0.5) DrawCircleV(Vector2{ centro_x, y_Cad }, 4.0f, corComp);
+        DrawCircleV(Vector2{ centro_x, y_Tad }, 4.0f, corTrac);
+
+        // Braços de alavanca em relação a Tad
+        const double hF_calc = cfg.laje.hF_mm;
+        const double z_c = (cfg.laje.tc_mm - mom.a_linha_neutra_mm / 2.0) + hF_calc + p.d - mom.yt_mm;
+        const double z_a = p.d - mom.yt_mm - mom.yc_mm;
+        auto cota = [&](float x, float ya, float yb, const std::string& t) {
+            DrawLineEx(Vector2{ x, ya }, Vector2{ x, yb }, 1.4f, corTexto);
+            DrawLineEx(Vector2{ x - 5.0f, ya }, Vector2{ x + 5.0f, ya }, 1.4f, corTexto);
+            DrawLineEx(Vector2{ x - 5.0f, yb }, Vector2{ x + 5.0f, yb }, 1.4f, corTexto);
+            texto_dir(t, x - 7.0f, (ya + yb) * 0.5f - 8.0f, corTexto);
+        };
+        cota(x_ax - 18.0f, y_Ccd, y_Tad, fmt("%.0f mm", z_c));
+        if (Cad > 0.5) cota(x_ax - 88.0f, y_Cad, y_Tad, fmt("%.0f mm", z_a));
+
+        if (Cad > 0.5) {
+            nota(fmt("MRd = Ccd · %.0f + Cad · %.0f = %.1f kN·m   (Ccd + Cad = Tad)", z_c, z_a, mom.MRd_VM_kNm));
+        } else {
+            nota(fmt("MRd = Tad · %.0f mm = %.1f kN·m   (perfil todo tracionado)", z_c, mom.MRd_VM_kNm));
+        }
+        return;
+    }
+
+    const float x_ax = (xd0 + xd1) * 0.5f;
+    const float Wh = (xd1 - xd0) * 0.5f - 6.0f;
+    DrawLineEx(Vector2{ x_ax, y_topo_laje - 6.0f }, Vector2{ x_ax, y_base_aco + 6.0f }, 1.5f, corTexto);
+    texto_dir("compressão", x_ax - 6.0f, y_topo_laje - 46.0f, Fade(corComp, 0.8f));
+    texto("tração", x_ax + 6.0f, y_topo_laje - 46.0f, Fade(corTrac, 0.8f));
+
+    if (modo == 2) {
+        // ---------- DEFORMAÇÕES (representação qualitativa, sem valores) ----------
+        // Interação completa: uma única reta. Interação parcial: laje e perfil com a mesma curvatura,
+        // cada um com sua linha neutra; o salto na interface é o escorregamento.
+        const float yLNc = lnp_laje ? y_a : (parcial ? y_a : y_p);
+        const float yLNs = lnp_laje ? y_a : y_p;
+        const float dmax = std::max({ std::fabs(y_topo_laje - yLNc), std::fabs(y_topo_aco - yLNc),
+                                      std::fabs(y_topo_aco - yLNs), std::fabs(y_base_aco - yLNs), 1.0f });
+        const float k = Wh / dmax;
+        // Preenchimento por polígonos (bordas lisas, sem os degraus das faixas de 1 px)
+        auto tri = [&](Vector2 a, Vector2 b, Vector2 c, Color cor) {
+            DrawTriangle(a, b, c, cor);
+            DrawTriangle(a, c, b, cor);  // a ordem dos vértices define a face visível
+        };
+        auto quad = [&](float ya, float yb, float yLN, Color cor) {  // entre ya e yb, mesmo sinal
+            const Vector2 p0{ x_ax, ya }, p1{ x_ax + (ya - yLN) * k, ya }, p2{ x_ax + (yb - yLN) * k, yb }, p3{ x_ax, yb };
+            tri(p0, p1, p2, cor);
+            tri(p0, p2, p3, cor);
+        };
+        // alfa_c / alfa_t: opacidade da parte comprimida / tracionada; linha_t: contorno da parte tracionada
+        auto faixa = [&](float y0, float y1, float yLN, float alfa_c, float alfa_t, float linha_t) {
+            const float ym = std::clamp(yLN, y0, y1);
+            if (ym > y0) quad(y0, ym, yLN, Fade(corComp, alfa_c));
+            if (y1 > ym) quad(ym, y1, yLN, Fade(corTrac, alfa_t));
+            if (ym > y0) DrawLineEx(Vector2{ x_ax + (y0 - yLN) * k, y0 }, Vector2{ x_ax + (ym - yLN) * k, ym }, 2.0f, corTexto);
+            if (y1 > ym) DrawLineEx(Vector2{ x_ax + (ym - yLN) * k, ym }, Vector2{ x_ax + (y1 - yLN) * k, y1 }, 2.0f,
+                                    Fade(corTexto, linha_t));
+        };
+        // Concreto: a parte tracionada (fissurada, desprezada) fica discreta; nervuras mais ainda
+        faixa(y_topo_laje, y_crista_deck, yLNc, 0.45f, 0.10f, 0.30f);
+        if (y_topo_aco > y_crista_deck + 0.5f) faixa(y_crista_deck, y_topo_aco, yLNc, 0.20f, 0.05f, 0.20f);
+        faixa(y_topo_aco, y_base_aco, yLNs, 0.45f, 0.40f, 1.0f);
+        if (parcial) {
+            const float xc = x_ax + (y_topo_aco - yLNc) * k;
+            const float xs = x_ax + (y_topo_aco - yLNs) * k;
+            DrawLineEx(Vector2{ std::min(xc, xs), y_topo_aco }, Vector2{ std::max(xc, xs), y_topo_aco }, 3.0f, corEscorr);
+        }
+        rotulos_ln("", "");
+        return;
+    }
+
+    // ---------- TENSÕES (plastificação total) ----------
+    const bool ed24 = (cfg.norma == NormaEdicao::NBR8800_2024);
+    const double fyd = cfg.aco.fy_MPa / 1.10;
+    const double sc = 0.85 * mom.eta_c * cfg.concreto.fck_MPa / 1.40;
+    // Mesma escala de tensão para aço e concreto: a largura do bloco de concreto guarda a proporção
+    // real σc / fyd (≈ 6 % no V1). Mínimo de 3 px só para continuar visível.
+    const float Ws = Wh * 0.95f;
+    const float Wc = std::max(3.0f, Ws * (float)(sc / std::max(1.0, fyd)));
+    auto bloco = [&](float x0, float x1, float y0, float y1, Color c) {
+        if (y1 - y0 < 0.5f) return;
+        DrawRectangle((int)x0, (int)y0, (int)(x1 - x0), (int)std::max(1.0f, y1 - y0), Fade(c, 0.35f));
+        DrawRectangleLinesEx(Rectangle{ x0, y0, x1 - x0, std::max(1.0f, y1 - y0) }, 1.5f, c);
+    };
+    bloco(x_ax - Wc, x_ax, y_topo_laje, y_a, corComp);
+    texto_dir(fmt(ed24 ? "0,85·ηc·fcd = %.1f MPa" : "0,85·fcd = %.1f MPa", sc), x_ax - 6.0f, y_topo_laje - 22.0f, corComp);
+    if (!lnp_laje) {
+        bloco(x_ax - Ws, x_ax, y_topo_aco, y_p, corComp);
+        texto(fmt("fyd = %.1f MPa", fyd), x_ax - Ws, y_p + 4.0f, corComp);
+    }
+    const float y_ini_trac = lnp_laje ? y_topo_aco : y_p;
+    bloco(x_ax, x_ax + Ws, y_ini_trac, y_base_aco, corTrac);
+    texto(fmt("fyd = %.1f MPa", fyd), x_ax + 8.0f, (y_ini_trac + y_base_aco) * 0.5f - 8.0f, corTrac);
+    rotulos_ln("", "");
 }
 
 // ============================================================================
@@ -496,7 +673,7 @@ int main() {
     const int screenWidth = 1480;
     const int screenHeight = 880;
 
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | FLAG_MSAA_4X_HINT);
     InitWindow(screenWidth, screenHeight, "VMP - Vigas mistas de aço e concreto (NBR 8800)");
     SetTargetFPS(60);
 
@@ -537,10 +714,16 @@ int main() {
     int agregado_idx = 1;     // 0 basalto/diabásio, 1 granito/gnaisse, 2 calcário, 3 arenito
     const double alphas_ag[] = { 1.2, 1.0, 0.9, 0.7 };
     nbr6120::AssistenteCargasConfig assist_cfg;
+    int modo_desenho = 0;     // 0 seção, 1 forças, 2 deformações, 3 tensões
 
     // Carrega um estudo de caso do TCC (1 = V1 com fôrma, 2 = V2 maciça). As ações vêm prontas: modo manual.
     auto carregar_exemplo = [&](int qual) {
-        cfg = (qual == 1) ? estudo_caso_v1::configuracao() : estudo_caso_v2::configuracao();
+        cfg = (qual == 2) ? estudo_caso_v2::configuracao() : estudo_caso_v1::configuracao();
+        if (qual == 3) {
+            // V1 com perfil mais pesado: Cad maior que a resistência da mesa, LNP desce para a alma
+            const int i89 = indice_perfil_catalogo("W 460 x 89,0");
+            if (i89 >= 0) cfg.perfil = criar_perfil_do_catalogo(obter_catalogo_perfis_completo()[i89]);
+        }
         norma_idx = 0;
         perfil_modo_idx = 0;
         perfil_cat_idx = std::max(0, indice_perfil_catalogo(cfg.perfil.nome));
@@ -602,7 +785,27 @@ int main() {
         DrawRectangle((int)x_badge - 6, (int)canvas_y + 8, (int)w_b_norma + 12, 22, tema_escuro ? GetColor(0x283244FF) : GetColor(0xE2E8F0FF));
         desenhar_texto_nitido(fontRaylib, badge_norma, x_badge, canvas_y + 11.0f, 16.0f, tema_escuro ? GetColor(0x93C5FDFF) : GetColor(0x1D4ED8FF));
 
-        desenhar_secao_viga_mista(cfg, rel, painel_dir_x, canvas_y, canvas_y + canvas_h, painel_dir_w, fontRaylib, tema_escuro);
+        // Abas do desenho (raylib): seção, forças, deformações e tensões
+        {
+            const char* abas_desenho[] = { "Seção", "Forças", "Deformações", "Tensões" };
+            const int modos_aba[] = { 0, 1, 2, 3 };
+            float x_aba = painel_dir_x + 16.0f + medir_largura_texto(fontRaylibTitulo, "Seção transversal", 18.0f) + 28.0f;
+            const bool mouse_livre = !ImGui::GetIO().WantCaptureMouse;
+            for (int i = 0; i < 4; ++i) {
+                const float w = medir_largura_texto(fontRaylib, abas_desenho[i], 16.0f) + 20.0f;
+                const Rectangle r{ x_aba, canvas_y + 7.0f, w, 24.0f };
+                const bool sobre = mouse_livre && CheckCollisionPointRec(GetMousePosition(), r);
+                if (sobre && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) modo_desenho = modos_aba[i];
+                const bool ativa = (modo_desenho == modos_aba[i]);
+                if (ativa) DrawRectangleRec(r, tema_escuro ? GetColor(0x2F5FA8FF) : GetColor(0x2563EBFF));
+                else if (sobre) DrawRectangleRec(r, tema_escuro ? GetColor(0x283244FF) : GetColor(0xE2E8F0FF));
+                desenhar_texto_nitido(fontRaylib, abas_desenho[i], x_aba + 10.0f, canvas_y + 10.0f, 16.0f,
+                    ativa ? WHITE : (tema_escuro ? GetColor(0xCBD5E1FF) : GetColor(0x334155FF)));
+                x_aba += w + 6.0f;
+            }
+        }
+
+        desenhar_secao_viga_mista(cfg, rel, painel_dir_x, canvas_y, canvas_y + canvas_h, painel_dir_w, fontRaylib, tema_escuro, modo_desenho);
 
         // 2. DEAR IMGUI
         rlImGuiBegin();
@@ -628,6 +831,8 @@ int main() {
             if (ImGui::BeginMenu("Exemplos")) {
                 if (ImGui::MenuItem("V1 (TCC): fôrma MF-75, W 460 x 52,0, L = 9 m")) carregar_exemplo(1);
                 if (ImGui::MenuItem("V2 (TCC): laje maciça 120 mm, W 460 x 52,0, L = 9 m")) carregar_exemplo(2);
+                ImGui::Separator();
+                if (ImGui::MenuItem("V1 com W 460 x 89,0: LNP na alma do perfil")) carregar_exemplo(3);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Norma")) {

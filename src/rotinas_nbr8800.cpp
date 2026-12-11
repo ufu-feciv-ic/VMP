@@ -321,6 +321,8 @@ ResultadoMomentoPositivoVM calcularMomentoPositivoVM(
             res.Ccd_kN = res.T_aco_kN;
             res.a_linha_neutra_mm = (res.T_aco_kN * 1e3) / (0.85 * fcd * laje.bef_mm);
             res.y_lnp_mm = 0.0;
+            res.yc_mm = 0.0;
+            res.yt_mm = perfil.d / 2.0; // perfil todo tracionado
 
             res.MRd_VM_kNm = res.T_aco_kN * (perfil.d / 2.0 + laje.hF_mm +
                 laje.tc_mm - res.a_linha_neutra_mm / 2.0) * 1e-3;
@@ -365,6 +367,8 @@ ResultadoMomentoPositivoVM calcularMomentoPositivoVM(
                 : perfil.bf * perfil.tf + perfil.tw * (yp - perfil.tf);
             const double At = perfil.Ag - Ac;
             yt = (perfil.Ag * perfil.d / 2.0 - Ac * (perfil.d - yc)) / At;
+            res.yc_mm = yc;
+            res.yt_mm = yt;
 
             double braco_conc = (laje.tc_mm - res.a_linha_neutra_mm / 2.0) + laje.hF_mm + perfil.d - yt;
             res.MRd_VM_kNm = (res.C_aco_kN * (perfil.d - yt - yc) + res.Ccd_kN * braco_conc) * 1e-3;
@@ -1077,6 +1081,8 @@ ResultadoMomentoPositivoVM calcularMomentoPositivoVM(
             res.Ccd_kN = res.T_aco_kN;
             res.a_linha_neutra_mm = (res.T_aco_kN * 1e3) / (0.85 * res.eta_c * fcd * laje.bef_mm);
             res.y_lnp_mm = 0.0;
+            res.yc_mm = 0.0;
+            res.yt_mm = perfil.d / 2.0; // perfil todo tracionado
 
             res.MRd_VM_kNm = res.T_aco_kN * (perfil.d / 2.0 + laje.hF_mm +
                 laje.tc_mm - res.a_linha_neutra_mm / 2.0) * 1e-3;
@@ -1121,6 +1127,8 @@ ResultadoMomentoPositivoVM calcularMomentoPositivoVM(
                 : perfil.bf * perfil.tf + perfil.tw * (yp - perfil.tf);
             const double At = perfil.Ag - Ac;
             yt = (perfil.Ag * perfil.d / 2.0 - Ac * (perfil.d - yc)) / At;
+            res.yc_mm = yc;
+            res.yt_mm = yt;
 
             double braco_conc = (laje.tc_mm - res.a_linha_neutra_mm / 2.0) + laje.hF_mm + perfil.d - yt;
             res.MRd_VM_kNm = (res.C_aco_kN * (perfil.d - yt - yc) + res.Ccd_kN * braco_conc) * 1e-3;

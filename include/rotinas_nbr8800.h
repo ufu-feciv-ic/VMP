@@ -55,6 +55,10 @@ struct ResultadoMomentoPositivoVM {
     double Ccd_kN = 0.0;
     double C_aco_kN = 0.0;
     double T_aco_kN = 0.0;
+    // Posição das resultantes no perfil (seção compacta): yc = centro da parte comprimida
+    // a partir da face superior; yt = centro da parte tracionada a partir da face inferior
+    double yc_mm = 0.0;
+    double yt_mm = 0.0;
     double MRd_VM_kNm = 0.0;
 };
 
