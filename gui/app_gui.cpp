@@ -295,15 +295,32 @@ void desenhar_secao_viga_mista(
     const auto& p = cfg.perfil;
     if (p.d <= 0.0 || p.bf <= 0.0) return;
 
-    Color corAco        = tema_escuro ? GetColor(0x2D3442FF) : GetColor(0x334155EE);
-    Color corBordaAco   = tema_escuro ? GetColor(0x707A8EFF) : GetColor(0x0F172AFF);
-    Color corConcreto   = tema_escuro ? GetColor(0x3B4A62CC) : GetColor(0x93C5FD44);
-    Color corBordaConc  = tema_escuro ? GetColor(0x5B9DEEFF) : GetColor(0x2563EBFF);
-    Color corFormaAco   = tema_escuro ? GetColor(0x50E3C2FF) : GetColor(0x0F766EFF);
+    // Paleta do desenho: materiais em tons neutros (concreto cinza, aço cinza-azulado metálico,
+    // fôrma em aço galvanizado claro); cores fortes só para resultados (LN, compressão/tração) e pinos
+    Color corAco        = tema_escuro ? GetColor(0x4A5A6EFF) : GetColor(0x5B6B80FF);
+    Color corBordaAco   = tema_escuro ? GetColor(0x9AABBFFF) : GetColor(0x1E293BFF);
+    Color corConcreto   = tema_escuro ? GetColor(0x5A5F68C0) : GetColor(0xC9CCD1B0);
+    Color corBordaConc  = tema_escuro ? GetColor(0xA3A8B2FF) : GetColor(0x6B7280FF);
+    Color corFormaAco   = tema_escuro ? GetColor(0xC8D3DEFF) : GetColor(0x475569FF);
     Color corStud       = tema_escuro ? GetColor(0xF5A623FF) : GetColor(0xD97706FF);
     Color corStudCabeca = tema_escuro ? GetColor(0xD08010FF) : GetColor(0xB45309FF);
-    Color corLN         = tema_escuro ? GetColor(0xF87171FF) : GetColor(0xDC2626FF);
-    Color corComprimido = Fade(corLN, tema_escuro ? 0.28f : 0.22f);
+    // Linha neutra em tom neutro; o vermelho fica só para a compressão (hachura e diagramas)
+    Color corLN         = tema_escuro ? GetColor(0xE2E8F0FF) : GetColor(0x0F172AFF);
+    Color corCompressao = tema_escuro ? GetColor(0xF87171FF) : GetColor(0xDC2626FF);
+    // Região comprimida no corte: hachura diagonal fina sobre um véu muito leve
+    auto hachurar = [&](float x0, float y0, float w, float h) {
+        if (w < 0.5f || h < 0.5f) return;
+        const float x1 = x0 + w, y1 = y0 + h;
+        DrawRectangleRec(Rectangle{ x0, y0, w, h }, Fade(corCompressao, tema_escuro ? 0.10f : 0.07f));
+        const Color c = Fade(corCompressao, tema_escuro ? 0.70f : 0.60f);
+        const float passo = 7.0f;
+        // Retas x + y = s ("/"), recortadas analiticamente no retângulo
+        for (float s = x0 + y0 + passo * 0.5f; s < x1 + y1; s += passo) {
+            const float ya = std::min(y1, s - x0), yb = std::max(y0, s - x1);
+            if (ya <= yb) continue;
+            DrawLineEx(Vector2{ s - ya, ya }, Vector2{ s - yb, yb }, 1.0f, c);
+        }
+    };
 
     const float area_x0 = canvas_x + 12.0f;
     const float area_total_x1 = canvas_x + canvas_largura - 12.0f;
@@ -416,16 +433,16 @@ void desenhar_secao_viga_mista(
     if (!mom.secao_compacta) {
     } else if (mom.lnp_na_laje) {
         const float a = std::min(tc, (float)mom.a_linha_neutra_mm * escala);
-        DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)a, corComprimido);
-        DrawLineEx(Vector2{ x_linha_esq, y_topo_laje + a }, Vector2{ x_linha_dir, y_topo_laje + a }, 1.8f, corLN);
+        hachurar(x_esq_laje, y_topo_laje, largura_laje, a);
+        DrawLineEx(Vector2{ x_linha_esq, y_topo_laje + a }, Vector2{ x_linha_dir, y_topo_laje + a }, 1.5f, corLN);
         rotulo_linha(fmt("a = %.1f mm", mom.a_linha_neutra_mm), y_topo_laje + a);
     } else {
         // Laje: bloco de altura a (interação parcial) ou capa inteira (LNP no perfil, interação completa)
         const bool parcial = (mom.a_linha_neutra_mm < cfg.laje.tc_mm - 0.05);
         const float a = std::min(tc, (float)mom.a_linha_neutra_mm * escala);
-        DrawRectangle((int)x_esq_laje, (int)y_topo_laje, (int)largura_laje, (int)a, corComprimido);
+        hachurar(x_esq_laje, y_topo_laje, largura_laje, a);
         if (parcial) {
-            DrawLineEx(Vector2{ x_linha_esq, y_topo_laje + a }, Vector2{ x_linha_dir, y_topo_laje + a }, 1.8f, corLN);
+            DrawLineEx(Vector2{ x_linha_esq, y_topo_laje + a }, Vector2{ x_linha_dir, y_topo_laje + a }, 1.5f, corLN);
             rotulo_linha(fmt("a = %.1f mm", mom.a_linha_neutra_mm), y_topo_laje + a);
         }
 
@@ -435,15 +452,15 @@ void desenhar_secao_viga_mista(
         if (yp_real <= (float)p.tf) {
             const float r = yp_real / std::max(0.1f, (float)p.tf);
             y_lnp = y_topo_aco + r * tf;
-            DrawRectangle((int)x_esq_mesa, (int)y_topo_aco, (int)bf, (int)std::max(1.0f, r * tf), corComprimido);
+            hachurar(x_esq_mesa, y_topo_aco, bf, std::max(1.0f, r * tf));
         } else {
             const float h_alma_real = (float)(p.d - 2.0 * p.tf);
             const float r = (h_alma_real > 0.1f) ? (yp_real - (float)p.tf) / h_alma_real : 0.0f;
             y_lnp = y_topo_aco + tf + r * h_alma;
-            DrawRectangle((int)x_esq_mesa, (int)y_topo_aco, (int)bf, (int)tf, corComprimido);
-            DrawRectangle((int)(centro_x - tw / 2.0f), (int)(y_topo_aco + tf), (int)tw, (int)(r * h_alma), corComprimido);
+            hachurar(x_esq_mesa, y_topo_aco, bf, tf);
+            hachurar(centro_x - tw / 2.0f, y_topo_aco + tf, tw, r * h_alma);
         }
-        DrawLineEx(Vector2{ x_linha_esq, y_lnp }, Vector2{ x_linha_dir, y_lnp }, 1.8f, corLN);
+        DrawLineEx(Vector2{ x_linha_esq, y_lnp }, Vector2{ x_linha_dir, y_lnp }, 1.5f, corLN);
         rotulo_linha(fmt("yp = %.1f mm", mom.y_lnp_mm), y_lnp);
     }
 
@@ -490,7 +507,7 @@ void desenhar_secao_viga_mista(
     // 6. Diagramas ao lado do corte (mesma escala vertical; as linhas neutras ficam alinhadas)
     const Color corTexto = tema_escuro ? GetColor(0xD1D5DBFF) : GetColor(0x1F2937FF);
     const Color corGuia  = tema_escuro ? GetColor(0x475569FF) : GetColor(0xCBD5E1FF);
-    const Color corComp  = corLN;                                                   // compressão
+    const Color corComp  = corCompressao;                                           // compressão
     const Color corTrac  = tema_escuro ? GetColor(0x60A5FAFF) : GetColor(0x2563EBFF); // tração
     const Color corEscorr = tema_escuro ? GetColor(0xFBBF24FF) : GetColor(0xB45309FF);
     auto texto = [&](const std::string& t, float x, float y, Color c) {
@@ -530,7 +547,7 @@ void desenhar_secao_viga_mista(
     // Rótulos das linhas neutras à direita, empilhados para não sobrepor
     float y_ultimo_rotulo = -1e9f;
     auto rotulo_ln = [&](const std::string& t, float y, Color c) {
-        desenhar_tracejado(x_linha_dir, xd1 + 4.0f, y, 1.4f, Fade(c, 0.85f));
+        desenhar_tracejado(x_linha_dir, xd1 + 4.0f, y, 1.2f, Fade(c, 0.55f));
         float yt_txt = std::max(y - 8.0f, y_ultimo_rotulo + 18.0f);
         texto(t, xd1 + 10.0f, yt_txt, c);
         y_ultimo_rotulo = yt_txt;
