@@ -56,7 +56,60 @@ add_test(NAME AllUnitTests COMMAND vmp_tests)
 # ============================================================================
 # 3. INTERFACE GRÁFICA INTERATIVA (RAYLIB + DEAR IMGUI)
 # ============================================================================
-if (EXISTS "C:/raylib/raylib/src/raylib.h" OR EXISTS "C:/raylib/w64devkit/include/raylib.h")
+set(GUI_SOURCES
+    gui/app_gui.cpp
+    gui/third_party/imgui/imgui.cpp
+    gui/third_party/imgui/imgui_draw.cpp
+    gui/third_party/imgui/imgui_tables.cpp
+    gui/third_party/imgui/imgui_widgets.cpp
+    gui/third_party/rlImGui/rlImGui.cpp
+)
+
+if (EMSCRIPTEN)
+    # ------------------------------------------------------------------------
+    # 3a. VERSÃO WEB (WebAssembly). Configurar com:
+    #     emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+    #     cmake --build build-web --target vmp_web
+    # Gera build-web/index.html, index.js, index.wasm e index.data e copia os quatro
+    # para web/ na raiz do repositório (pasta a publicar; servir por HTTP).
+    # ------------------------------------------------------------------------
+    set(RAYLIB_SRC_DIR "C:/raylib/raylib/src" CACHE PATH "Pasta src da raylib (raylib.h e libraylib.web.a)")
+    set(RAYLIB_WEB_LIB "${RAYLIB_SRC_DIR}/libraylib.web.a" CACHE FILEPATH "raylib compilada para PLATFORM_WEB")
+    set(FONTE_WEB "${CMAKE_CURRENT_SOURCE_DIR}/gui/third_party/imgui/misc/fonts/Roboto-Medium.ttf")
+
+    add_executable(vmp_web ${GUI_SOURCES} ${MOTOR_SOURCES})
+    set_target_properties(vmp_web PROPERTIES OUTPUT_NAME "index" SUFFIX ".html")
+    target_include_directories(vmp_web PRIVATE
+        ${RAYLIB_SRC_DIR}
+        gui/third_party/imgui
+        gui/third_party/rlImGui
+    )
+    target_compile_definitions(vmp_web PRIVATE PLATFORM_WEB)
+    target_link_libraries(vmp_web PRIVATE ${RAYLIB_WEB_LIB})
+    target_link_options(vmp_web PRIVATE
+        "-sUSE_GLFW=3"                  # a libraylib.web.a usa o GLFW do Emscripten
+        "-sASYNCIFY"                    # permite o laço while (!WindowShouldClose()) no navegador
+        "-sALLOW_MEMORY_GROWTH=1"
+        "-sSTACK_SIZE=1048576"
+        "--preload-file" "${FONTE_WEB}@/fonts/Roboto-Medium.ttf"
+        "--shell-file" "${CMAKE_CURRENT_SOURCE_DIR}/gui/web/shell.html"
+    )
+    set_property(TARGET vmp_web APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/gui/web/shell.html" "${FONTE_WEB}")
+
+    # Pasta de publicação (equivalente aos index.* versionados do NLtool)
+    set(WEB_DEPLOY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/web")
+    add_custom_command(TARGET vmp_web POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${WEB_DEPLOY_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE_DIR:vmp_web>/index.html"
+            "$<TARGET_FILE_DIR:vmp_web>/index.js"
+            "$<TARGET_FILE_DIR:vmp_web>/index.wasm"
+            "$<TARGET_FILE_DIR:vmp_web>/index.data"
+            "${WEB_DEPLOY_DIR}"
+        COMMENT "Copiando index.html/.js/.wasm/.data para web/")
+
+elseif (EXISTS "C:/raylib/raylib/src/raylib.h" OR EXISTS "C:/raylib/w64devkit/include/raylib.h")
     set(RAYLIB_INCLUDE_DIR "C:/raylib/raylib/src")
     if (EXISTS "C:/raylib/raylib/src/libraylib.a")
         set(RAYLIB_LIB "C:/raylib/raylib/src/libraylib.a")
@@ -65,13 +118,8 @@ if (EXISTS "C:/raylib/raylib/src/raylib.h" OR EXISTS "C:/raylib/w64devkit/includ
     endif()
 
     add_executable(vmp_gui
-        gui/app_gui.cpp
+        ${GUI_SOURCES}
         ${MOTOR_SOURCES}
-        gui/third_party/imgui/imgui.cpp
-        gui/third_party/imgui/imgui_draw.cpp
-        gui/third_party/imgui/imgui_tables.cpp
-        gui/third_party/imgui/imgui_widgets.cpp
-        gui/third_party/rlImGui/rlImGui.cpp
     )
 
     target_include_directories(vmp_gui PRIVATE

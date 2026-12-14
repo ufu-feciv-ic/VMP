@@ -18,6 +18,49 @@
 #include <clocale>
 #include <cstdio>
 
+// Na versão web (Emscripten) não há fontes do Windows: usa-se a Roboto-Medium (Apache 2.0, distribuída com o
+// Dear ImGui), empacotada no sistema de arquivos virtual em /fonts. Ela não tem o "⁶", daí a unidade do Cw.
+#ifdef __EMSCRIPTEN__
+#include <emscripten/html5.h>
+static const char* const FONTE_WEB = "/fonts/Roboto-Medium.ttf";
+static const char* const UNIDADE_CM6 = "cm^6";
+
+// Cliques rápidos na web. O rlImGui consulta o estado do botão uma vez por quadro (IsMouseButtonPressed);
+// no navegador, um toque curto (touchpad) pode apertar e soltar entre dois quadros, e o clique se perde.
+// Aqui os eventos de botão do navegador vão direto para a fila de entrada do ImGui, que distribui
+// "apertou" e "soltou" em quadros sucessivos. O ImGui ignora eventos repetidos, então o envio por
+// quadro do rlImGui continua valendo sem gerar clique duplo.
+static int botao_imgui(unsigned short botao_dom) {
+    switch (botao_dom) {
+        case 0: return ImGuiMouseButton_Left;
+        case 1: return ImGuiMouseButton_Middle;
+        case 2: return ImGuiMouseButton_Right;
+        default: return -1;
+    }
+}
+
+static EM_BOOL ao_mouse_web(int tipo, const EmscriptenMouseEvent* ev, void*) {
+    const int b = botao_imgui(ev->button);
+    if (b < 0 || ImGui::GetCurrentContext() == nullptr) return EM_FALSE;
+    ImGuiIO& io = ImGui::GetIO();
+    if (tipo == EMSCRIPTEN_EVENT_MOUSEDOWN) {
+        io.AddMousePosEvent((float)ev->targetX, (float)ev->targetY);
+        io.AddMouseButtonEvent(b, true);
+    } else if (tipo == EMSCRIPTEN_EVENT_MOUSEUP) {
+        io.AddMouseButtonEvent(b, false);
+    }
+    return EM_FALSE; // não consome o evento: a raylib continua recebendo-o
+}
+
+static void registrar_mouse_web() {
+    emscripten_set_mousedown_callback("#canvas", nullptr, EM_TRUE, ao_mouse_web);
+    // Soltura na janela inteira, para não perder o "soltou" fora do canvas
+    emscripten_set_mouseup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, nullptr, EM_TRUE, ao_mouse_web);
+}
+#else
+static const char* const UNIDADE_CM6 = "cm⁶";
+#endif
+
 // ============================================================================
 // SISTEMA DE TIPOGRAFIA DE ALTA DEFINIÇÃO (SEGOE UI / VETORIAL)
 // ============================================================================
@@ -57,6 +100,9 @@ void carregar_fontes_imgui() {
     };
 
     const char* candidatos[] = {
+#ifdef __EMSCRIPTEN__
+        FONTE_WEB,
+#endif
         "C:\\Windows\\Fonts\\segoeui.ttf",
         "C:\\Windows\\Fonts\\calibri.ttf",
         "C:\\Windows\\Fonts\\arial.ttf"
@@ -696,11 +742,17 @@ int main() {
 
     rlImGuiSetLoadFontsCallback(carregar_fontes_imgui);
     rlImGuiSetup(true);
+#ifdef __EMSCRIPTEN__
+    registrar_mouse_web();
+#endif
 
-    // Vírgula decimal na exibição e na digitação (só a interface; o cálculo não lê texto)
+    // Vírgula decimal na exibição e na digitação (só a interface; o cálculo não lê texto).
+    // O libc do Emscripten só tem o locale "C": na web os números saem com ponto decimal.
+#ifndef __EMSCRIPTEN__
     if (!std::setlocale(LC_NUMERIC, "pt-BR") && !std::setlocale(LC_NUMERIC, "Portuguese_Brazil.1252")) {
         std::setlocale(LC_NUMERIC, "Portuguese");
     }
+#endif
     ImGui::GetPlatformIO().Platform_LocaleDecimalPoint = (ImWchar)*std::localeconv()->decimal_point;
 
     bool tema_escuro = true;
@@ -712,7 +764,11 @@ int main() {
     for (int i = 0x0391; i <= 0x03C9; ++i) codepointsRaylib.push_back(i);
     for (int c : { 0x2013, 0x2014, 0x2212, 0x2264, 0x2265 }) codepointsRaylib.push_back(c);
 
+#ifdef __EMSCRIPTEN__
+    const char* fontRaylibPath = FONTE_WEB;
+#else
     const char* fontRaylibPath = "C:\\Windows\\Fonts\\seguisb.ttf";
+#endif
     if (!FileExists(fontRaylibPath)) fontRaylibPath = "C:\\Windows\\Fonts\\segoeuib.ttf";
     if (!FileExists(fontRaylibPath)) fontRaylibPath = "C:\\Windows\\Fonts\\segoeui.ttf";
 
@@ -959,7 +1015,7 @@ int main() {
                     linha("Raio de giração ry", pf.ry / 10.0, "%.2f", "cm");
                     grupo("Torção e esbeltez");
                     linha("Inércia à torção It", pf.It / 1e4, "%.1f", "cm⁴");
-                    linha("Constante de empenamento Cw", pf.Cw / 1e6, "%.0f", "cm⁶");
+                    linha("Constante de empenamento Cw", pf.Cw / 1e6, "%.0f", UNIDADE_CM6);
                     linha("Esbeltez da mesa bf / 2tf", pf.bf / std::max(1e-6, 2.0 * pf.tf), "%.2f", "");
                     linha("Esbeltez da alma h / tw", h_alma / std::max(1e-6, pf.tw), "%.1f", "");
                     ImGui::EndTable();

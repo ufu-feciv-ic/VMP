@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>VMP – Vigas mistas de aço e concreto (NBR 8800)</title>
+    <style>
+        /* Sem barras de rolagem nem margens */
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background-color: #181B22;
+        }
+
+        /* O canvas ocupa a janela inteira; o tamanho CSS coincide com o da área de desenho da raylib,
+           de modo que as coordenadas do mouse não precisam de reescala */
+        canvas.emscripten {
+            border: 0px none;
+            background-color: #181B22;
+            width: 100vw;
+            height: 100vh;
+            display: block;
+            outline: none;
+        }
+
+        #status {
+            position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+            color: #CBD5E1; font: 16px system-ui, sans-serif; pointer-events: none;
+        }
+    </style>
+  </head>
+  <body>
+    <!-- Canvas onde a raylib desenha -->
+    <canvas class="emscripten" id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+    <div id="status">Carregando…</div>
+
+    <script type="text/javascript">
+        var statusEl = document.getElementById('status');
+        var Module = {
+            preRun: [],
+            postRun: [],
+            /* Saída só no console do navegador (F12) */
+            print: function (text) {
+                if (arguments.length > 1) text = Array.prototype.slice.call(arguments).join(' ');
+                console.log(text);
+            },
+            printErr: function (text) {
+                if (arguments.length > 1) text = Array.prototype.slice.call(arguments).join(' ');
+                console.error(text);
+            },
+            setStatus: function (t) { statusEl.textContent = t; statusEl.style.display = t ? 'flex' : 'none'; },
+            monitorRunDependencies: function (left) { if (!left) Module.setStatus(''); },
+            canvas: (function () {
+                var canvas = document.getElementById('canvas');
+                // Perda do contexto WebGL: avisa em vez de congelar a página
+                canvas.addEventListener('webglcontextlost', function (e) {
+                    alert('O contexto WebGL foi perdido. Recarregue a página.');
+                    e.preventDefault();
+                }, false);
+                // Clicar no canvas lhe dá o foco do teclado (digitação nos campos do ImGui)
+                canvas.addEventListener('mousedown', function () { canvas.focus(); });
+                return canvas;
+            })()
+        };
+        window.onerror = function () { Module.setStatus('Erro ao carregar a aplicação (veja o console, F12).'); };
+    </script>
+
+    <!-- Substituído pelo Emscripten pelo script da aplicação -->
+    {{{ SCRIPT }}}
+  </body>
+</html>
