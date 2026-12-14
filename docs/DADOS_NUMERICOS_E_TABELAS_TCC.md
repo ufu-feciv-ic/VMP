@@ -35,7 +35,7 @@ Nota para o texto: retração habilitada só nesta comparação (δsh = 4,56 mm)
 
 | Grandeza | Ferramenta (2008) | Cálculo manual (2008) | Ferramenta (2024) | Cálculo manual (2024) |
 | :--- | ---: | ---: | ---: | ---: |
-| MRd do perfil isolado (kN·m) | 250,66 | — | 250,66 | — |
+| MRd do perfil isolado (kN·m) | 250,57 | — | 250,57 | — |
 | QRd (kN) | 94,13 | — | 70,60 | — |
 | Fhd (kN) | 2 088,82 | — | 2 088,82 | — |
 | η | 0,7210 | — | 0,5408 | — |
@@ -93,7 +93,7 @@ Fonte: elaborado pelo autor.
 
 | Verificação | Solicitante (2008) | Resistente ou limite (2008) | Utilização (2008) | Solicitante (2024) | Resistente ou limite (2024) | Utilização (2024) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Momento fletor, fase inicial | 149,11 kN·m | 250,66 kN·m | 59,5 % | 149,11 kN·m | 250,66 kN·m | 59,5 % |
+| Momento fletor, fase inicial | 149,11 kN·m | 250,57 kN·m | 59,5 % | 149,11 kN·m | 250,57 kN·m | 59,5 % |
 | Força cortante, fase inicial | 66,27 kN | 643,58 kN | 10,3 % | 66,27 kN | 643,58 kN | 10,3 % |
 | Grau de interação | ηi = 0,519 | η = 0,721 | 71,9 % | ηi = 0,280 | η = 0,541 | 51,8 % |
 | Espaçamento dos conectores | 274 mm | 960 mm | 28,5 % | 274 mm | 960 mm | 28,5 % |
@@ -193,10 +193,10 @@ Ações lineares: g1 = 8,910 kN/m; qc = 2,80 kN/m; g2 = 4,34 kN/m; q = 9,10 kN/m
 | Largura efetiva | $b_{ef}$ | 2 250 | 2 250 | mm |
 | Momento solicitante, fase inicial | $M_{Sd,c}$ | 149,11 | 149,11 | kN·m |
 | Comprimento destravado efetivo | $L_b$ | 3 000 | 3 000 | mm |
-| $M_{Rd}$ por FLT | $M_{Rd,FLT}$ | 250,66 | 250,66 | kN·m |
+| $M_{Rd}$ por FLT | $M_{Rd,FLT}$ | 250,57 | 250,57 | kN·m |
 | $M_{Rd}$ por FLM | $M_{Rd,FLM}$ | 343,71 | 343,71 | kN·m |
 | $M_{Rd}$ por FLA | $M_{Rd,FLA}$ | 343,71 | 343,71 | kN·m |
-| Momento resistente do perfil isolado | $M_{Rd,a}$ | 250,66 | 250,66 | kN·m |
+| Momento resistente do perfil isolado | $M_{Rd,a}$ | 250,57 | 250,57 | kN·m |
 | Força cortante resistente | $V_{Rd}$ | 643,58 | 643,58 | kN |
 | Coeficientes de grupo e posição | $R_g \cdot R_p$ | 1,00 | 0,75 | — |
 | Resistência de um conector | $Q_{Rd}$ | 94,13 | 70,60 | kN |

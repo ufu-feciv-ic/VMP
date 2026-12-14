@@ -45,7 +45,7 @@ inline PerfilI perfil_w360x57_8() {
     p.Ag = 7250;           // 72.5 cm²
     p.Ix = 16143e4;        // 16143 cm⁴ 
     p.Wx = 901.8e3;        // 901,8 cm³
-    p.rx = 142.0;          // 14.2 cm
+    p.rx = 149.2;          // 14,92 cm (Gerdau, W 360 x 58)
     p.Zx = 1014.8e3;      // 1014,8 cm³
     p.Iy = 1113e4;         // 1113 cm⁴ 
     p.Wy = 129.4e3;       // 129,4 cm³
@@ -55,7 +55,7 @@ inline PerfilI perfil_w360x57_8() {
     p.It = 34.45e4;       // 34.45 cm⁴
     p.lbf = 6.56;         // esbeltez mesa
     p.lbw = 38.98;        // esbeltez alma
-    p.Cw = 330395.1e6;     // 333,394 cm⁶
+    p.Cw = 330395.1e6;     // 330 395 cm⁶ (Gerdau: 330 394 cm⁶)
     return p;
 }
 
@@ -83,7 +83,7 @@ inline PerfilI perfil_w460x52() {
     p.ry = 30.9;            // 3,09 cm
     p.rx = 179.1;           // 17,91 cm
     p.It = 21.79e4;         // 21,79 cm⁴
-    p.Cw = 305741.1744e6;   // 305741 cm⁶
+    p.Cw = 304837e6;        // 304 837 cm⁶ (catálogo Gerdau; Iy·(d−tf)²/4 daria 305 741 cm⁶)
     p.lbf = 152.0 / (2.0 * 10.8);
     p.lbw = 404.0 / 7.6;
     return p;
@@ -189,7 +189,7 @@ inline PerfilI perfil_w460x89() {
     p.rt = 50.1;             // 5.01 cm
     p.It = 92.49e4;          // 92.49 cm⁴
     p.lbf = 5.42;            // esbeltez da mesa: 192 / (2 * 17.7) = 5.42
-    p.lbw = 44.10;           // esbeltez da alma: 463 / 10.5 = 44.10
+    p.lbw = 38.44;           // esbeltez da alma: d' / tw = 404 / 10.5 = 38.44 (Gerdau)
     p.Cw = 1035073e6;        // 1035073 cm⁶
     return p;
 }

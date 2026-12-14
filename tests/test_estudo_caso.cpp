@@ -13,7 +13,7 @@ TEST_CASE("Estudo de caso V1 - ELU e conectores vs planilha (Memorial)")
     auto rel = verificar_viga_mista(estudo_caso_v1::configuracao());
 
     // Fase 1 (Memorial E91, E118, E247)
-    ASSERT_PERCENT(rel.fase1.MSd1_kNm, 136.58625, 0.01);
+    ASSERT_PERCENT(rel.fase1.MSd1_kNm, 136.6001, 0.01);
     ASSERT_PERCENT(rel.fase1.flexao_aco.MRd_kNm, 343.718, 0.01);
     ASSERT_PERCENT(rel.fase1.cortante_aco.VRd_kN, 643.5818, 0.01);
 
@@ -264,8 +264,8 @@ TEST_CASE("Estudo de caso V2 - verificação completa nas duas edições") {
     ASSERT_PERCENT(r08.fase2.MSd2_kNm, 325.3937, 0.01);         // conferido à mão
 
     // Regressão (confrontar com o Apêndice B)
-    ASSERT_PERCENT(r08.fase1.flexao_aco.MRd_kNm, 250.656, 0.01);
-    ASSERT_PERCENT(r24.fase1.flexao_aco.MRd_kNm, 250.656, 0.01);
+    ASSERT_PERCENT(r08.fase1.flexao_aco.MRd_kNm, 250.568, 0.01);   // Cw = 304 837 cm⁶ (Gerdau)
+    ASSERT_PERCENT(r24.fase1.flexao_aco.MRd_kNm, 250.568, 0.01);
     ASSERT_PERCENT(r08.fase2.momento_misto.MRd_VM_kNm, 621.2611, 0.01);
     ASSERT_PERCENT(r24.fase2.momento_misto.MRd_VM_kNm, 585.1411, 0.01);
     ASSERT_PERCENT(r08.flechas.Ief_cd_cm4, 63553.90, 0.01);

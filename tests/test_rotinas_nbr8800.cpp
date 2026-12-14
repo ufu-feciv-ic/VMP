@@ -62,7 +62,7 @@ TEST_CASE("Rotina C.1 - NBR 8800:2008: Momento positivo viga mista (Exemplo 2)")
     auto res = nbr8800::v2008::calcularMomentoPositivoVM(perfil, aco, concreto, laje);
 
     ASSERT_TRUE(res.aplicavel);
-    ASSERT_PERCENT(res.lbw, 44.09, 0.1);
+    ASSERT_PERCENT(res.lbw, 38.44, 0.1);   // d'/tw = 404 / 10,5 (Gerdau)
     ASSERT_PERCENT(res.lbw_p, 90.53, 0.1);
     ASSERT_PERCENT(res.Cc_max_kN, 4735.71, 0.05);
     ASSERT_PERCENT(res.T_aco_kN, 3578.59, 0.05);

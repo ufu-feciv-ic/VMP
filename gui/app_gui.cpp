@@ -1310,6 +1310,29 @@ int main() {
                 ImGui::BulletText("QRd = %.2f kN por conector  ·  Fhd = %.0f kN", kc.QRd_kN, kc.Fhd_kN);
                 ImGui::BulletText("Por meio vão: %d adotados, %d para interação completa, %d no mínimo",
                     kc.n_semi_vao_adotado, kc.n_semi_vao_calculado, kc.n_semi_vao_minimo);
+
+                // Grandezas intermediárias dos estados-limites de serviço, com duas casas (as mesmas do vmp_tabelas)
+                const auto& fl = rel.flechas;
+                titulo("Serviço");
+                ImGui::BulletText("Ec = %.0f MPa  ·  αE = %.3f (curta)  ·  3αE = %.3f (longa)  ·  √η = %.4f",
+                    cfg.concreto.Ecs_MPa, fl.alpha_E_curta, fl.alpha_E_longa, fl.fator_interacao);
+                ImGui::BulletText("Itr = %.0f cm⁴  ·  Itr,∞ = %.0f cm⁴", fl.Itr_cd_cm4, fl.Itr_ld_cm4);
+                ImGui::BulletText("Ief = %.0f cm⁴  ·  Ief,∞ = %.0f cm⁴", fl.Ief_cd_cm4, fl.Ief_ld_cm4);
+                ImGui::BulletText("Wef,inf = %.1f cm³  ·  Wef,inf,∞ = %.1f cm³", fl.Wef_inf_cd_cm3, fl.Wef_inf_ld_cm3);
+                ImGui::BulletText("δg1 = %.2f mm (perfil isolado)  ·  δ1 = %.2f mm", fl.flecha_g1_mm, fl.flecha_perm_curta_mm);
+                if (fl.flecha_retracao_mm > 0.0) {
+                    ImGui::BulletText("δ2 = %.2f mm (fluência %.2f + retração %.2f)",
+                        fl.flecha_longa_duracao_mm, fl.flecha_fluencia_mm, fl.flecha_retracao_mm);
+                } else {
+                    ImGui::BulletText("δ2 = %.2f mm (efeitos de longa duração das permanentes)", fl.flecha_longa_duracao_mm);
+                }
+                ImGui::BulletText("δ3 = %.2f mm (combinação de δmax)  ·  δ3 = %.2f mm (combinação de δ2+δ3)",
+                    fl.flecha_var_max_mm, fl.flecha_var_dano_mm);
+                ImGui::BulletText("δ1 + δ2 + δ3 = %.2f mm  ·  δ0 = %.2f mm  ·  δmax = %.2f mm  (limite %.2f mm)",
+                    fl.flecha_total_bruta_mm, fl.contraflecha_mm, fl.flecha_total_mm, fl.limite_total_mm);
+                ImGui::BulletText("δ2 + δ3 = %.2f mm  (limite %.2f mm)", fl.flecha_dano_mm, fl.limite_dano_mm);
+                ImGui::BulletText("σ na face inferior do perfil = %.1f MPa  (limite %.1f MPa)",
+                    fl.tensao_mesa_inferior_MPa, fl.limite_tensao_MPa);
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
